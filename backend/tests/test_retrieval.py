@@ -3,12 +3,15 @@ import uuid
 
 from app.db import SessionLocal
 from app.models import Chunk, Document, Inzicht, Kennisbank
+from app.rag.generation import Context, vraag_met_context
 from app.rag.retrieval import (
     BELANG_BONUS,
+    Bron,
+    beste_per_document,
+    kies_documenten,
     per_document_bij_elkaar,
     rangschik_inzichten,
     rrf,
-    spreid_over_documenten,
     zoek_inzichten,
 )
 
@@ -20,23 +23,14 @@ def test_rrf_beloont_treffers_in_beide_lijsten():
     assert scores[a] == scores[c]
 
 
-def test_spreiden_geeft_elk_document_een_plek_en_groepeert_per_document():
+def test_beste_per_document_geeft_elk_document_een_plek_in_de_volgorde_van_de_documenten():
     a, b = uuid.uuid4(), uuid.uuid4()
     a1, a2, a3, b1 = (uuid.uuid4() for _ in range(4))
     document_van = {a1: a, a2: a, a3: a, b1: b}
-    # Document a staat bovenaan; zonder spreiding kwam b er niet in.
-    gekozen = spreid_over_documenten([a1, a2, a3, b1], document_van, limiet=3, per_document=2)
-    assert gekozen == [a1, a2, b1]
-    # Per document bij elkaar, ook als de beste van b tussen die van a in staat.
-    gekozen = spreid_over_documenten([a1, b1, a2], document_van, limiet=3, per_document=2)
-    assert gekozen == [a1, a2, b1]
-
-
-def test_spreiden_vult_open_plekken_als_er_weinig_documenten_zijn():
-    a = uuid.uuid4()
-    ids = [uuid.uuid4() for _ in range(4)]
-    gekozen = spreid_over_documenten(ids, dict.fromkeys(ids, a), limiet=3, per_document=1)
-    assert gekozen == ids[:3]
+    # Document a heeft de beste inzichten, maar vult niet alles.
+    assert beste_per_document([a1, a2, a3, b1], document_van, [a, b], 2) == [a1, a2, b1]
+    # De volgorde van de documenten telt, niet die van de inzichten.
+    assert beste_per_document([a1, a2, b1], document_van, [b, a], 1) == [b1, a1]
 
 
 def test_per_document_bij_elkaar_houdt_de_volgorde_binnen_een_document():
@@ -126,10 +120,44 @@ async def test_inzichten_hangen_af_van_de_vraag_niet_steeds_hetzelfde_lijstje(fa
     async def namen(vraag: str) -> list[str]:
         [vector] = await fake_ollama.embed([vraag])
         async with SessionLocal() as s:
-            gevonden = await zoek_inzichten(s, kb_id, vector, limiet=2, per_document=2)
+            documenten = await kies_documenten(s, kb_id, vector, 1)
+            gevonden = await zoek_inzichten(s, documenten, vector, per_document=2)
         return [g.bron.bestandsnaam for g in gevonden]
 
     thuiswerken = await namen("hoe hoog is de thuiswerkvergoeding per dag")
     reiskosten = await namen("hoe hoog is de reiskostenvergoeding per kilometer")
     assert thuiswerken == ["thuiswerken.md", "thuiswerken.md"]
     assert reiskosten == ["reiskosten.md", "reiskosten.md"]
+
+
+async def test_documenten_eerst_geeft_inzichten_uit_elk_passend_document(fake_ollama):
+    # Eén document met veel passende inzichten en vier met elk één: elk passend document krijgt
+    # een plek, het grote document vult ze niet.
+    documenten = {
+        "groot.md": [(f"subsidie regeling groot onderdeel{n}", 3) for n in range(6)],
+        **{f"klein{n}.md": [(f"subsidie regeling klein{n}", 2)] for n in range(4)},
+        "anders.md": [("colofon inhoudsopgave uitgave", 3)],
+    }
+    kb_id = await _kennisbank_met_inzichten(fake_ollama, documenten)
+    [vector] = await fake_ollama.embed(["welke subsidie regeling"])
+
+    async with SessionLocal() as s:
+        gekozen = await kies_documenten(s, kb_id, vector, 5)
+        gevonden = await zoek_inzichten(s, gekozen, vector, per_document=1)
+
+    namen = [g.bron.bestandsnaam for g in gevonden]
+    assert sorted(namen) == ["groot.md", "klein0.md", "klein1.md", "klein2.md", "klein3.md"]
+
+
+def _bron(document_id: uuid.UUID, naam: str) -> Bron:
+    return Bron(uuid.uuid4(), document_id, naam, None, [], "tekst", 0.0)
+
+
+def test_prompt_zegt_uit_hoeveel_documenten_de_bronnen_komen():
+    a, b = uuid.uuid4(), uuid.uuid4()
+    ctx = Context([_bron(a, "a.md"), _bron(a, "a.md"), _bron(b, "b.md")], [], {}, 400)
+    assert "uit 2 van de 400 documenten" in vraag_met_context("Wat valt op?", ctx)
+    # Geen telling zonder bronnen, als alle documenten meedoen of als het aantal onbekend is.
+    assert "van de 400" not in vraag_met_context("x", Context([], [], {}, 400))
+    assert " van de " not in vraag_met_context("x", Context([_bron(a, "a.md")], [], {}, 1))
+    assert " van de " not in vraag_met_context("x", Context([_bron(a, "a.md")], []))

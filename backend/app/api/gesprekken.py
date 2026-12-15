@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic_ai.exceptions import AgentRunError
 from pydantic_ai.models import Model
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import EigenGesprek, EigenKennisbank, Session
@@ -18,18 +19,22 @@ from app.config import Settings, get_settings
 from app.db import SessionLocal
 from app.llm import EmbedClient, EmbedError
 from app.models import Bericht, Gesprek
+from app.rag.alles import Lezer, verzamel
 from app.rag.embedding import embed_query
 from app.rag.generation import (
     Context,
     als_berichten,
     antwoord_agent,
-    herschrijf,
+    plan_vraag,
     vraag_met_context,
 )
 from app.rag.retrieval import (
     Bron,
+    aantal_documenten,
     bronnen_bij,
+    kies_documenten,
     per_document_bij_elkaar,
+    tel_term,
     zoek,
     zoek_inzichten,
     zoek_per_document,
@@ -114,6 +119,49 @@ def _samen(eerder: list[Bron], nieuw: list[Bron], maximum: int) -> list[Bron]:
     return uit[:maximum]
 
 
+async def _gerichte_context(
+    s: AsyncSession,
+    kennisbank_id: uuid.UUID,
+    zoekvraag: str,
+    vector: list[float],
+    eerdere_ids: list[uuid.UUID],
+) -> Context:
+    """Bronnen voor een gerichte vraag: de beste treffers, per document de best passende tekst
+    en inzichten uit de documenten die het best bij de vraag passen."""
+    settings = get_settings()
+    documenten = await kies_documenten(
+        s, kennisbank_id, vector, max(settings.chat_documenten, settings.inzichten_documenten)
+    )
+    gevonden = await zoek(
+        s,
+        kennisbank_id,
+        zoekvraag,
+        vector,
+        settings.retrieval_candidates,
+        settings.retrieval_top_k,
+    )
+    per_document = await zoek_per_document(
+        s, documenten[: settings.chat_documenten], vector, settings.chat_per_document
+    )
+    # Eerst wat het vorige antwoord gebruikte, dan de beste treffers, dan de rest per
+    # document; daarna per document bij elkaar, zodat ze te vergelijken zijn.
+    fragmenten = per_document_bij_elkaar(
+        _samen(
+            await bronnen_bij(s, eerdere_ids),
+            [*gevonden, *per_document],
+            settings.chat_max_fragmenten,
+        ),
+        lambda b: b.document_id,
+    )
+    inzichten = await zoek_inzichten(
+        s,
+        documenten[: settings.inzichten_documenten],
+        vector,
+        settings.inzichten_per_document_in_antwoord,
+    )
+    return Context(fragmenten, inzichten)
+
+
 TE_DRUK = (
     "Het taalmodel is op dit moment te druk (te veel vragen tegelijk). "
     "Probeer het over een minuut opnieuw."
@@ -150,12 +198,19 @@ async def stel_vraag(
 ):
     """Stelt een vraag en streamt het antwoord als server-sent events:
     `bronnen` (de gevonden fragmenten), dan `token` per stukje tekst, en tot slot `klaar`
-    of `fout`.
+    of `fout`. Bij een vraag over alle documenten komt daarvoor `voortgang` (gelezen, totaal)
+    na elk groepje gelezen documenten.
 
     Er is één manier van vragen. De assistent krijgt steeds drie dingen: de bronnen waar
     eerdere antwoorden naar verwezen (zodat je kunt doorpraten), de fragmenten die bij de vraag
     gevonden worden, en de inzichten die vooraf uit de hele documenten zijn gehaald (voor wat
-    er opvalt, ook over documenten heen). Feiten krijgen een bron; meedenken staat apart."""
+    er opvalt, ook over documenten heen). Fragmenten per document en inzichten komen uit de
+    documenten die het best bij de vraag passen (kies_documenten). Feiten krijgen een bron;
+    meedenken staat apart.
+
+    Vraagt iemand in hoeveel documenten iets staat of om een overzicht over alles, dan leest de
+    assistent eerst elk document dat ertoe kan doen (map-reduce, zie app.rag.alles), en komt
+    een telling van de gezochte termen in alle documenten mee."""
     embedder: EmbedClient = request.app.state.embedder
     chatmodel: Model = request.app.state.chatmodel
     vraag = body.inhoud.strip()
@@ -183,44 +238,55 @@ async def stel_vraag(
         bronnen_json: list[dict] = []
         try:
             # Een vervolgvraag ('en voor deeltijders?') vindt zelf weinig; zoek daarom met een
-            # versie die het onderwerp uit het gesprek meeneemt.
-            zoekvraag = await herschrijf(chatmodel, vraag, geschiedenis) if geschiedenis else vraag
-            vector = await embed_query(embedder, zoekvraag)
+            # versie die het onderwerp uit het gesprek meeneemt. Het plan zegt ook of alle
+            # documenten gelezen moeten worden, en welke termen in alle documenten te tellen.
+            plan = await plan_vraag(chatmodel, vraag, geschiedenis)
+            vector = await embed_query(embedder, plan.zoekvraag)
             ids, eerdere_inzichten = _eerdere_bronnen(eerdere, settings.chat_eerdere_bronnen)
+            alles = plan.reikwijdte == "alle_documenten" and settings.alles_max_documenten > 0
             async with SessionLocal() as s:
-                gevonden = await zoek(
-                    s,
-                    kennisbank_id,
-                    zoekvraag,
-                    vector,
-                    settings.retrieval_candidates,
-                    settings.retrieval_top_k,
+                in_kennisbank = await aantal_documenten(s, kennisbank_id)
+                tellingen = {t: await tel_term(s, kennisbank_id, t) for t in plan.termen}
+                if alles:
+                    te_lezen = await verzamel(
+                        s,
+                        kennisbank_id,
+                        vector,
+                        [t.document_id for treffers in tellingen.values() for t in treffers],
+                        plan.termen,
+                        settings.alles_max_documenten,
+                        settings.alles_fragmenten_per_document,
+                        settings.alles_inzichten_per_document,
+                        settings.alles_tekens_per_fragment,
+                    )
+                    eerder = await bronnen_bij(s, ids)
+                else:
+                    ctx = await _gerichte_context(s, kennisbank_id, plan.zoekvraag, vector, ids)
+                    ctx.eerdere_inzichten = eerdere_inzichten
+                    ctx.documenten_in_kennisbank = in_kennisbank
+
+            if alles:
+                # Map: elk document lezen. Dat duurt even; de voortgang gaat mee naar de gebruiker.
+                lezer = Lezer(
+                    chatmodel,
+                    plan.zoekvraag,
+                    te_lezen,
+                    settings.alles_tokens_per_aanroep,
+                    settings.alles_gelijktijdig,
                 )
-                per_document = await zoek_per_document(
-                    s,
-                    kennisbank_id,
-                    vector,
-                    settings.chat_documenten,
-                    settings.chat_per_document,
+                yield _sse("voortgang", {"gelezen": 0, "totaal": len(te_lezen)})
+                async for gelezen in lezer.lees():
+                    yield _sse("voortgang", {"gelezen": gelezen, "totaal": len(te_lezen)})
+                ctx = Context(
+                    eerder,
+                    [],
+                    eerdere_inzichten,
+                    in_kennisbank,
+                    bevindingen=lezer.bevindingen,
+                    gelezen=len(te_lezen),
+                    niet_gelezen=lezer.niet_gelezen,
                 )
-                # Eerst wat het vorige antwoord gebruikte, dan de beste treffers, dan de rest per
-                # document; daarna per document bij elkaar, zodat ze te vergelijken zijn.
-                fragmenten = per_document_bij_elkaar(
-                    _samen(
-                        await bronnen_bij(s, ids),
-                        [*gevonden, *per_document],
-                        settings.chat_max_fragmenten,
-                    ),
-                    lambda b: b.document_id,
-                )
-                inzichten = await zoek_inzichten(
-                    s,
-                    kennisbank_id,
-                    vector,
-                    settings.inzichten_in_antwoord,
-                    per_document=settings.inzichten_per_document_in_antwoord,
-                )
-            ctx = Context(fragmenten, inzichten, eerdere_inzichten)
+            ctx.tellingen = tellingen
             bronnen_json = ctx.bronnen_json()
             yield _sse("bronnen", bronnen_json)
 

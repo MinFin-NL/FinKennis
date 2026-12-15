@@ -109,8 +109,8 @@ async def test_vervolgvraag_zoekt_met_het_onderwerp_uit_het_gesprek(client, fake
     url = f"/api/v1/gesprekken/{gesprek['id']}/berichten"
 
     await client.post(url, json={"inhoud": "Krijg ik een laptop?"})
-    # De eerste vraag heeft geen gesprek om te herschrijven.
-    assert fake_chat.herschrijfberichten is None
+    # De eerste vraag heeft geen gesprek om mee te nemen.
+    assert fake_chat.herschrijfberichten[-1]["content"] == "Vraag: Krijg ik een laptop?"
 
     fake_chat.herschreven = "Hoeveel is de thuiswerkvergoeding per dag?"
     r = await client.post(url, json={"inhoud": "En hoeveel krijg ik daarvoor?"})

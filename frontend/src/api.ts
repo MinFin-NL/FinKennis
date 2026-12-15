@@ -186,9 +186,16 @@ export const api = {
   verwijderGebruiker: (id: string) => request<void>(`/gebruikers/${id}`, { method: 'DELETE' }),
 };
 
+export interface Voortgang {
+  gelezen: number;
+  totaal: number;
+}
+
 export interface StreamHandlers {
   bronnen: (bronnen: Bron[]) => void;
   token: (tekst: string) => void;
+  /** Bij een vraag over alle documenten: hoeveel documenten er al gelezen zijn. */
+  voortgang?: (voortgang: Voortgang) => void;
 }
 
 /** Stelt een vraag en leest het antwoord als server-sent events uit de POST-response. */
@@ -229,6 +236,7 @@ export async function stelVraag(
       const payload = JSON.parse(data);
       if (event === 'bronnen') on.bronnen(payload);
       else if (event === 'token') on.token(payload);
+      else if (event === 'voortgang') on.voortgang?.(payload);
       else if (event === 'fout') throw new ApiError(502, payload.detail);
     }
   }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from 'vue';
-import { api, stelVraag, type Bericht, type Gesprek, type Kennisbank } from '../api';
+import { api, stelVraag, type Bericht, type Gesprek, type Kennisbank, type Voortgang } from '../api';
 import AntwoordTekst from './AntwoordTekst.vue';
 import BevestigDialog from './BevestigDialog.vue';
 
@@ -11,6 +11,8 @@ const gesprekken = ref<Gesprek[]>([]);
 const actief = ref<Gesprek | null>(null);
 const berichten = ref<Bericht[]>([]);
 const bezig = ref(false);
+// Bij een vraag over alle documenten: hoe ver het lezen is.
+const voortgang = ref<Voortgang | null>(null);
 const fout = ref<string | null>(null);
 const bevestigVerwijderen = ref(false);
 let controller: AbortController | null = null;
@@ -121,6 +123,7 @@ function koppelScroll() {
 async function verstuur(vraag: string) {
   if (bezig.value) return;
   fout.value = null;
+  voortgang.value = null;
   bezig.value = true;
   controller = new AbortController();
   try {
@@ -141,6 +144,7 @@ async function verstuur(vraag: string) {
       vraag,
       {
         bronnen: (b) => (antwoord.bronnen = b),
+        voortgang: (v) => (voortgang.value = v),
         token: (t) => {
           antwoord.inhoud += t;
           if (volg) scrollNaarEinde();
@@ -257,7 +261,11 @@ function datum(iso: string) {
           <nldd-activity-indicator
             v-if="!b.inhoud && bezig"
             size="24"
-            text="Antwoord wordt gemaakt"
+:text="
+              voortgang && voortgang.gelezen < voortgang.totaal
+                ? `Alle documenten doorlezen: ${voortgang.gelezen} van ${voortgang.totaal}`
+                : 'Antwoord wordt gemaakt'
+            "
             show-text
           ></nldd-activity-indicator>
           <AntwoordTekst :tekst="b.inhoud" />

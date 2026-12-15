@@ -45,9 +45,10 @@ class Settings(BaseSettings):
     # liep het inzichten maken daar tegenaan (429).
     inzichten_gelijktijdig: int = 2
     inzichten_per_document: int = 20
-    inzichten_in_antwoord: int = 25
-    # Zoveel inzichten per document in één antwoord, zodat er uit meer documenten iets komt.
-    inzichten_per_document_in_antwoord: int = 6
+    # Bij een vraag worden eerst de documenten gekozen die er het best bij passen. Uit zoveel
+    # documenten gaan inzichten mee (breedte), en zoveel per document (diepte).
+    inzichten_documenten: int = 20
+    inzichten_per_document_in_antwoord: int = 2
 
     # Doorpraten: de bronnen waar eerdere antwoorden naar verwezen gaan mee, naast wat bij de
     # nieuwe vraag gevonden wordt; samen hooguit chat_max_fragmenten. Niet te veel: ze gaan voor
@@ -58,6 +59,20 @@ class Settings(BaseSettings):
     chat_documenten: int = 4
     chat_per_document: int = 2
     chat_max_fragmenten: int = 18
+
+    # Vragen over alle documenten ('in hoeveel documenten…', 'een overzicht van alles'): elk
+    # document dat ertoe kan doen wordt gelezen (map), daarna komt één antwoord uit wat elk
+    # document erover zegt (reduce); zie app.rag.alles. Alle documenten waar een gezochte term
+    # in staat doen mee, aangevuld met de best passende tot alles_max_documenten. Dit kost
+    # ongeveer 1000 tokens per document; alles_max_documenten 0 zet het uit.
+    alles_max_documenten: int = 150
+    alles_fragmenten_per_document: int = 3
+    alles_inzichten_per_document: int = 2
+    alles_tekens_per_fragment: int = 1200
+    # Zoveel tokens aan documenten in één leesaanroep, en zoveel aanroepen tegelijk. Het
+    # chatmodel heeft een tokenlimiet per minuut die de chat en de inzichten ook gebruiken.
+    alles_tokens_per_aanroep: int = 6000
+    alles_gelijktijdig: int = 3
 
     cors_origins: list[str] = ["http://localhost:5190"]
 

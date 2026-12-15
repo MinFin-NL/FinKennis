@@ -12,6 +12,7 @@ os.environ["AUTH_MODE"] = "none"
 
 import asyncio  # noqa: E402
 import hashlib  # noqa: E402
+import re  # noqa: E402
 
 import asyncpg  # noqa: E402
 import pytest  # noqa: E402
@@ -86,34 +87,61 @@ def _alles_houden(lijst: str) -> list[dict]:
     ]
 
 
+def _elk_document_eerste_stuk(groep: str) -> list[dict]:
+    """Lezen dat bij elk document één bevinding geeft, op het eerste stuk."""
+    documenten = re.findall(r"^## Document (\d+): (.+)$", groep, flags=re.MULTILINE)
+    return [
+        {
+            "document": int(n),
+            "relevant": True,
+            "bevindingen": [{"tekst": f"Gelezen in {naam}.", "stukken": [1]}],
+        }
+        for n, naam in documenten
+    ]
+
+
 class FakeChat:
-    """Neemt op wat de agents naar het model sturen. Het herschrijven loopt zonder streaming,
-    het antwoord met. De inzichten-agents vragen gestructureerde uitvoer (een output tool);
-    wat ze terugkrijgen, bepalen `bevindingen` en `samenvoegen`."""
+    """Neemt op wat de agents naar het model sturen. Het antwoord loopt met streaming, de
+    rest vraagt gestructureerde uitvoer (een output tool). Het plan (zoekvraag, reikwijdte,
+    termen) bepalen `herschreven`, `reikwijdte` en `termen`; wat de inzichten-agents en het
+    lezen van alle documenten terugkrijgen, bepalen `bevindingen`, `samenvoegen` en `lezen`."""
 
     def __init__(self):
         self.laatste_berichten: list[dict] | None = None
         self.herschrijfberichten: list[dict] | None = None
         self.herschreven = ""
+        self.reikwijdte = "gericht"
+        self.termen: list[str] = []
         self.secties: list[str] = []
         self.samenvoegprompt: str | None = None
+        self.leesgroepen: list[str] = []
         self.bevindingen = _geen_bevindingen
         self.samenvoegen = _alles_houden
-        self.model = FunctionModel(self._herschrijf, stream_function=self._antwoord)
+        self.lezen = _elk_document_eerste_stuk
+        self.model = FunctionModel(self._gestructureerd, stream_function=self._antwoord)
 
-    def _herschrijf(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        if info.output_tools:
-            tool = info.output_tools[0]
-            prompt = [b for b in _als_tekst(messages) if b["role"] == "user"][-1]["content"]
-            if "bevindingen" in tool.parameters_json_schema.get("properties", {}):
-                self.secties.append(prompt)
-                args = {"bevindingen": self.bevindingen(prompt)}
-            else:
-                self.samenvoegprompt = prompt
-                args = {"inzichten": self.samenvoegen(prompt)}
-            return ModelResponse(parts=[ToolCallPart(tool.name, args)])
-        self.herschrijfberichten = _als_tekst(messages)
-        return ModelResponse(parts=[TextPart(self.herschreven)])
+    def _gestructureerd(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        tool = info.output_tools[0]
+        prompt = [b for b in _als_tekst(messages) if b["role"] == "user"][-1]["content"]
+        velden = tool.parameters_json_schema.get("properties", {})
+        if "reikwijdte" in velden:
+            self.herschrijfberichten = _als_tekst(messages)
+            vraag = prompt.rsplit("Vraag: ", 1)[-1]
+            args = {
+                "zoekvraag": self.herschreven or vraag,
+                "reikwijdte": self.reikwijdte,
+                "termen": self.termen,
+            }
+        elif "documenten" in velden:
+            self.leesgroepen.append(prompt)
+            args = {"documenten": self.lezen(prompt)}
+        elif "bevindingen" in velden:
+            self.secties.append(prompt)
+            args = {"bevindingen": self.bevindingen(prompt)}
+        else:
+            self.samenvoegprompt = prompt
+            args = {"inzichten": self.samenvoegen(prompt)}
+        return ModelResponse(parts=[ToolCallPart(tool.name, args)])
 
     async def _antwoord(self, messages: list[ModelMessage], info: AgentInfo):
         self.laatste_berichten = _als_tekst(messages)

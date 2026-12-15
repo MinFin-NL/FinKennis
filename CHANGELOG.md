@@ -9,6 +9,16 @@ project volgt [Semantic Versioning](https://semver.org/lang/nl/).
 
 ### Toegevoegd
 
+- Vragen over alle documenten (map-reduce). Een eerste stap met het taalmodel bepaalt per vraag
+  de zoekvraag, of alle documenten gelezen moeten worden ("in hoeveel documenten…", een
+  overzicht over alles) en welke termen te tellen. Zo ja, dan worden alle documenten met een
+  gezochte term gelezen, aangevuld met de best passende tot `ALLES_MAX_DOCUMENTEN` (150), per
+  groepje van `ALLES_TOKENS_PER_AANROEP` tokens, `ALLES_GELIJKTIJDIG` tegelijk. Het antwoord komt
+  uit wat elk document over de vraag zegt. De chat toont de voortgang (event `voortgang`).
+- Exacte telling van termen: in welke documenten een term voorkomt, en in hoeveel fragmenten,
+  geteld met full-text in alle documenten (lange woorden ook als begin van een woord, voor
+  meervouden). Het model krijgt de telling en mag zelf geen bronnen tellen.
+
 - Eén chat in plaats van de modi Vraag en Inzichten. Bij elke vraag krijgt de assistent de
   bronnen waar eerdere antwoorden naar verwezen (doorpraten), de gevonden fragmenten en de
   inzichten, verspreid over de documenten (hooguit `INZICHTEN_PER_DOCUMENT_IN_ANTWOORD` per
@@ -63,6 +73,12 @@ project volgt [Semantic Versioning](https://semver.org/lang/nl/).
   de vraag af, waardoor bij veel documenten elk antwoord grotendeels hetzelfde lijstje kreeg.
   `CHAT_EERDERE_BRONNEN` gaat van 8 naar 4, zodat een gesprek minder blijft hangen in de
   bronnen van eerdere antwoorden.
+- Eerst documenten kiezen, dan inzichten en fragmenten. Bij een vraag worden alle documenten
+  gerangschikt op hun beste fragment, hun beste inzicht en het gemiddelde van hun inzichten;
+  uit de beste `INZICHTEN_DOCUMENTEN` (20) gaan elk `INZICHTEN_PER_DOCUMENT_IN_ANTWOORD` (2,
+  was 6) inzichten mee, en uit de beste `CHAT_DOCUMENTEN` ook fragmenten. `INZICHTEN_IN_ANTWOORD`
+  vervalt. Onder een inzicht staan 400 in plaats van 600 tekens uit de tekst. Ziet het model niet
+  alle documenten, dan staat boven de bronnen uit hoeveel van de documenten ze komen.
 - Het chatmodel wordt aangesproken via Pydantic AI in plaats van een eigen Ollama-client.
   Embeddings en de health-check gaan nog rechtstreeks naar de Ollama-API.
 - Interface met het NLDD Designsysteem, ook bruikbaar op mobiel.

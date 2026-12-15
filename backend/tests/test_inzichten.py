@@ -18,7 +18,7 @@ from app.rag.ingest_worker import (
     requeue_stuck,
 )
 from app.rag.inzichten import Fragment, secties
-from app.rag.retrieval import zoek_per_document
+from app.rag.retrieval import kies_documenten, zoek_per_document
 from tests.test_api import DOC, _sse_events
 
 VERGOEDING = {
@@ -379,7 +379,7 @@ async def test_inzichten_komen_uit_meerdere_documenten_en_staan_per_document(
     client, fake_ollama, fake_chat, monkeypatch
 ):
     settings = get_settings()
-    monkeypatch.setattr(settings, "inzichten_in_antwoord", 3)
+    monkeypatch.setattr(settings, "inzichten_documenten", 2)
     monkeypatch.setattr(settings, "inzichten_per_document_in_antwoord", 2)
     fake_chat.bevindingen = _per_document
     kb, url = await _kennisbank_met_doc(client)
@@ -492,13 +492,15 @@ async def test_zoeken_per_document_geeft_de_beste_documenten_eerst(client, fake_
     kb_id = uuid.UUID(kb["id"])
 
     async with SessionLocal() as s:
-        twee = await zoek_per_document(s, kb_id, vector, documenten=2, per_document=1)
-        een = await zoek_per_document(s, kb_id, vector, documenten=1, per_document=5)
-        uit = await zoek_per_document(s, kb_id, vector, documenten=0)
+        documenten = await kies_documenten(s, kb_id, vector, 2)
+        twee = await zoek_per_document(s, documenten, vector, per_document=1)
+        een = await zoek_per_document(s, documenten[:1], vector, per_document=5)
+        uit = await zoek_per_document(s, [], vector)
+        geen = await kies_documenten(s, kb_id, vector, 0)
 
     assert [b.bestandsnaam for b in twee] == ["begroting.md", "thuiswerken.md"]
     assert {b.bestandsnaam for b in een} == {"begroting.md"}
-    assert uit == []
+    assert uit == [] and geen == []
 
 
 async def test_chat_krijgt_tekst_uit_elk_passend_document(

@@ -38,11 +38,23 @@ invulhulp; zie [Uitrollen naar Azure](#uitrollen-naar-azure).
 - **Inzichten: wat valt op, ook over documenten heen.** Na het inlezen leest het taalmodel elk
   document helemaal, sectie voor sectie, ook de bijlagen. Het bewaart wat opvalt (cijfers,
   risico's, besluiten, afwijkingen, tegenstrijdigheden) met de pagina's waar het op steunt.
-  Die inzichten gaan bij elke vraag mee, verspreid over de documenten. Vraag je wat er opvalt,
+  Bij elke vraag kiest FinKennis eerst de documenten die er het best bij passen (op hun beste
+  fragment, hun beste inzicht en waar ze als geheel over gaan), en neemt uit elk daarvan de
+  best passende inzichten mee: standaard 2 uit elk van 20 documenten. Ziet de assistent maar
+  een deel van de kennisbank, dan weet hij uit hoeveel documenten, en zegt hij dat bij een
+  overzicht. Vraag je wat er opvalt,
   dan legt de assistent ook verbanden: wat terugkomt, wat verandert en wat elkaar tegenspreekt,
   elk met bronnen uit de documenten zelf. Daarvoor krijgt hij ook per document de tekst die het
   best bij de vraag past, zodat hij niet beperkt is tot wat vooraf als inzicht is bewaard. Per document bekijk je de inzichten via het lampje
   bij Documenten.
+- **Vragen over alle documenten.** Vraag je in hoeveel of in welke documenten iets voorkomt, of
+  om een overzicht over alles, dan leest de assistent eerst elk document dat ertoe kan doen
+  (map-reduce): alle documenten waar de gezochte term in staat, aangevuld met de best passende,
+  tot 150. Per groepje documenten haalt het taalmodel eruit wat elk document over de vraag
+  zegt; het antwoord komt uit die bevindingen, met bronnen per document. Een telling ("in
+  hoeveel documenten?") komt niet van het taalmodel maar uit de database: een exacte zoekopdracht
+  in de tekst van alle documenten. In de chat zie je hoeveel documenten al gelezen zijn. Dit
+  kost ongeveer 1000 tokens per gelezen document.
 - **Doorpraten en meedenken.** Bij een vervolgvraag gaan de bronnen van het vorige antwoord
   mee. Vraag je waarom iets zo is of wat het betekent, dan denkt de assistent ook mee met eigen
   redenering en algemene kennis. Dat staat altijd apart, in een kader "Meedenken · niet uit de
