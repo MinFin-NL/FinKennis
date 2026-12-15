@@ -50,8 +50,9 @@ class Settings(BaseSettings):
     inzichten_per_document_in_antwoord: int = 6
 
     # Doorpraten: de bronnen waar eerdere antwoorden naar verwezen gaan mee, naast wat bij de
-    # nieuwe vraag gevonden wordt; samen hooguit chat_max_fragmenten.
-    chat_eerdere_bronnen: int = 8
+    # nieuwe vraag gevonden wordt; samen hooguit chat_max_fragmenten. Niet te veel: ze gaan voor
+    # de nieuwe treffers, en met 8 kreeg een gesprek steeds hetzelfde lijstje terug.
+    chat_eerdere_bronnen: int = 4
     # Daarnaast per document de beste fragmenten, uit de chat_documenten documenten die het best
     # bij de vraag passen, zodat documenten te vergelijken zijn. 0 zet dit uit.
     chat_documenten: int = 4

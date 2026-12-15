@@ -212,45 +212,52 @@ def spreid_over_documenten(
     return per_document_bij_elkaar(gekozen, document_van.__getitem__)
 
 
+# Zoveel telt een stap in belang (1 t/m 3) als kortere cosinusafstand. Licht: het belang beslist
+# tussen inzichten die ongeveer even goed bij de vraag passen, maar haalt geen inzicht naar voren
+# dat er niet bij past.
+BELANG_BONUS = 0.02
+
+
+def rangschik_inzichten(kandidaten: list[tuple[uuid.UUID, float, int]]) -> list[uuid.UUID]:
+    """kandidaten: (id, cosinusafstand tot de vraag, belang). Beste eerst: dichtbij de vraag,
+    met een kleine voorsprong voor belangrijke inzichten.
+
+    Eerder telde een ranglijst op alleen belang even zwaar als de gelijkenis. Die lijst hangt
+    niet van de vraag af: bij honderden documenten stonden daar steeds dezelfde inzichten
+    bovenaan (belang 3, volgnummer 0, en verder de volgorde van hun id), zodat elk antwoord
+    voor de helft hetzelfde lijstje kreeg."""
+    return [iid for iid, _, _ in sorted(kandidaten, key=lambda k: k[1] - BELANG_BONUS * k[2])]
+
+
 async def zoek_inzichten(
     session: AsyncSession,
     kennisbank_id: uuid.UUID,
     vraag_vector: list[float],
     limiet: int = 25,
-    kandidaten: int = 60,
+    kandidaten: int = 100,
     per_document: int = 6,
 ) -> list[GevondenInzicht]:
-    """Inzichten die bij de vraag passen. Een algemene vraag ('wat valt op?') lijkt op geen
-    enkel inzicht in het bijzonder; daarom telt het belang even zwaar als de gelijkenis.
-    Ze komen per document bij elkaar terug, uit zoveel mogelijk documenten, zodat het model
-    verbanden tussen documenten kan zien."""
+    """Inzichten die bij de vraag passen, zie rangschik_inzichten. Ze komen per document bij
+    elkaar terug, uit zoveel mogelijk documenten, zodat het model verbanden tussen documenten
+    kan zien."""
     await session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
-    op_gelijkenis = (
-        await session.scalars(
-            select(Inzicht.id)
+    afstand = Inzicht.embedding.cosine_distance(vraag_vector)
+    rows = (
+        await session.execute(
+            select(Inzicht.id, afstand.label("afstand"), Inzicht.belang)
             .where(Inzicht.kennisbank_id == kennisbank_id)
-            .order_by(Inzicht.embedding.cosine_distance(vraag_vector))
+            .order_by(afstand)
             .limit(kandidaten)
         )
     ).all()
-    op_belang = (
-        await session.scalars(
-            select(Inzicht.id)
-            .where(Inzicht.kennisbank_id == kennisbank_id)
-            .order_by(Inzicht.belang.desc(), Inzicht.volgnummer, Inzicht.id)
-            .limit(kandidaten)
-        )
-    ).all()
-    scores = rrf([list(op_gelijkenis), list(op_belang)])
-    if not scores:
+    if not rows:
         return []
+    geordend = rangschik_inzichten([(r.id, r.afstand, r.belang) for r in rows])
 
     inzichten = {
-        i.id: i for i in await session.scalars(select(Inzicht).where(Inzicht.id.in_(list(scores))))
+        i.id: i for i in await session.scalars(select(Inzicht).where(Inzicht.id.in_(geordend)))
     }
-    geordend = sorted(
-        (iid for iid in scores if iid in inzichten), key=scores.__getitem__, reverse=True
-    )
+    geordend = [iid for iid in geordend if iid in inzichten]
     beste = spreid_over_documenten(
         geordend, {iid: i.document_id for iid, i in inzichten.items()}, limiet, per_document
     )

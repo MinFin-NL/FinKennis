@@ -58,6 +58,11 @@ project volgt [Semantic Versioning](https://semver.org/lang/nl/).
 
 ### Gewijzigd
 
+- Inzichten bij een vraag worden gekozen op gelijkenis met de vraag, met alleen een kleine
+  voorsprong voor belang. Voorheen telde een ranglijst op belang even zwaar; die hing niet van
+  de vraag af, waardoor bij veel documenten elk antwoord grotendeels hetzelfde lijstje kreeg.
+  `CHAT_EERDERE_BRONNEN` gaat van 8 naar 4, zodat een gesprek minder blijft hangen in de
+  bronnen van eerdere antwoorden.
 - Het chatmodel wordt aangesproken via Pydantic AI in plaats van een eigen Ollama-client.
   Embeddings en de health-check gaan nog rechtstreeks naar de Ollama-API.
 - Interface met het NLDD Designsysteem, ook bruikbaar op mobiel.
