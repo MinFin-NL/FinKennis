@@ -1,10 +1,19 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from 'vue';
-import { api, stelVraag, type Bericht, type Gesprek, type Kennisbank, type Voortgang } from '../api';
+import { api, stelVraag, type Bericht, type Gesprek, type InzichtenStatus, type Kennisbank, type Voortgang } from '../api';
 import AntwoordTekst from './AntwoordTekst.vue';
 import BevestigDialog from './BevestigDialog.vue';
+import InzichtenVoortgang from './InzichtenVoortgang.vue';
 
-const props = defineProps<{ kennisbank: Kennisbank }>();
+const props = defineProps<{ kennisbank: Kennisbank; inzichten: InzichtenStatus | null }>();
+
+// Er is één manier van vragen. Deze voorbeelden maken zichtbaar dat je ook kunt vragen wat er
+// opvalt over de documenten heen (daarvoor zijn de inzichten), niet alleen naar feiten.
+const SUGGESTIES = [
+  'Wat valt op over de documenten heen?',
+  "Welke risico's komen in meer documenten terug?",
+  'Waar spreken de documenten elkaar tegen?',
+];
 const emit = defineEmits<{ naarDocumenten: [] }>();
 
 const gesprekken = ref<Gesprek[]>([]);
@@ -14,7 +23,7 @@ const bezig = ref(false);
 // Bij een vraag over alle documenten: hoe ver het lezen is.
 const voortgang = ref<Voortgang | null>(null);
 const fout = ref<string | null>(null);
-const bevestigVerwijderen = ref(false);
+const teVerwijderen = ref<Gesprek | null>(null);
 let controller: AbortController | null = null;
 
 async function laadGesprekken() {
@@ -42,11 +51,12 @@ function nieuw() {
 }
 
 async function verwijder() {
-  const g = actief.value;
+  const g = teVerwijderen.value;
   if (!g) return;
   try {
     await api.verwijderGesprek(g.id);
-    nieuw();
+    if (actief.value?.id === g.id) nieuw();
+    else await laadGesprekken();
   } catch (e) {
     fout.value = (e as Error).message;
   }
@@ -209,7 +219,7 @@ function datum(iso: string) {
         start-icon="trash"
         text="Verwijder gesprek"
         :disabled="bezig"
-        @click="bevestigVerwijderen = true"
+        @click="teVerwijderen = actief"
       ></nldd-button>
     </nldd-container>
 
@@ -225,22 +235,48 @@ function datum(iso: string) {
       >
         <nldd-button slot="actions" appearance="primary" text="Documenten toevoegen" @click="emit('naarDocumenten')"></nldd-button>
       </nldd-inline-dialog>
-      <nldd-inline-dialog
-        v-else
-        icon="sparkles"
-        text="Stel een vraag over de documenten"
-        supporting-text="Kies onderaan wat je wilt. Vraag: feiten die in de documenten staan, met bronnen. Inzichten: wat er opvalt, zoals risico's, afwijkingen en besluiten, uit de hele documenten gehaald. Controleer belangrijke antwoorden altijd in het document zelf."
-      ></nldd-inline-dialog>
+      <!-- Uitleg, voorbeeldvragen en voortgang als één blok: de voorbeelden hangen af van de
+           inzichten, dus de voortgang hoort erbij. Niet in het slot van de inline-dialog: die
+           houdt zijn inhoud smal, dan komen de voorbeelden onder elkaar te staan. -->
+      <nldd-container v-else gap="16" horizontal-alignment="center">
+        <nldd-inline-dialog
+          icon="sparkles"
+          text="Stel een vraag over de documenten"
+          supporting-text="Vraag naar feiten, of naar wat opvalt over de documenten heen, zoals risico's en tegenstrijdigheden. Elk antwoord noemt de bronnen."
+        ></nldd-inline-dialog>
+        <nldd-container gap="16" max-width="760px">
+          <nldd-container layout="wrap" gap="8" horizontal-alignment="center">
+            <nldd-button
+              v-for="s in SUGGESTIES"
+              :key="s"
+              appearance="neutral-tinted"
+              size="sm"
+              start-icon="sparkles"
+              :text="s"
+              :disabled="bezig"
+              @click="verstuur(s)"
+            ></nldd-button>
+          </nldd-container>
+          <InzichtenVoortgang :status="inzichten" />
+        </nldd-container>
+      </nldd-container>
 
       <nldd-container v-if="gesprekken.length" gap="8">
         <nldd-title size="5" heading-level="2" text="Eerdere gesprekken"></nldd-title>
         <nldd-list appearance="box-base" accessible-label="Eerdere gesprekken">
-          <nldd-list-item v-for="g in gesprekken" :key="g.id" button @click="open(g)">
-            <nldd-icon-cell icon="message-rectangle-text"></nldd-icon-cell>
-            <nldd-spacer-cell size="8"></nldd-spacer-cell>
-            <nldd-text-cell :text="g.titel" :supporting-text="datum(g.createdAt)"></nldd-text-cell>
-            <nldd-spacer-cell size="12"></nldd-spacer-cell>
-            <nldd-icon-cell size="20" color="secondary" icon="chevron-right"></nldd-icon-cell>
+          <!-- Twee acties per rij (openen en verwijderen), dus segmenten in plaats van een
+               rij die zelf een knop is. -->
+          <nldd-list-item v-for="g in gesprekken" :key="g.id">
+            <nldd-list-item-segment button width="full" @click="open(g)">
+              <nldd-icon-cell icon="message-rectangle-text"></nldd-icon-cell>
+              <nldd-spacer-cell size="8"></nldd-spacer-cell>
+              <nldd-text-cell :text="g.titel" :supporting-text="datum(g.createdAt)"></nldd-text-cell>
+              <nldd-spacer-cell size="12"></nldd-spacer-cell>
+              <nldd-icon-cell size="20" color="secondary" icon="chevron-right"></nldd-icon-cell>
+            </nldd-list-item-segment>
+            <nldd-list-item-segment button :accessible-label="`${g.titel} verwijderen`" @click="teVerwijderen = g">
+              <nldd-icon-cell size="20" color="secondary" icon="trash"></nldd-icon-cell>
+            </nldd-list-item-segment>
           </nldd-list-item>
         </nldd-list>
       </nldd-container>
@@ -289,11 +325,11 @@ function datum(iso: string) {
 
   <Teleport to="body">
     <BevestigDialog
-      :open="bevestigVerwijderen"
-      :text="`${actief?.titel ?? 'Gesprek'} verwijderen?`"
-      supporting-text="Het gesprek en alle vragen en antwoorden erin worden verwijderd."
+      :open="!!teVerwijderen"
+      :text="`${teVerwijderen?.titel ?? 'Gesprek'} verwijderen?`"
+      supporting-text="Het gesprek en alle vragen en antwoorden erin worden verwijderd. Dit kun je niet ongedaan maken."
       actie="Verwijder"
-      @close="bevestigVerwijderen = false"
+      @close="teVerwijderen = null"
       @bevestig="verwijder"
     />
   </Teleport>
