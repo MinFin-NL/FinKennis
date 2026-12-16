@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.api.deps import (
     EigenKennisbank,
@@ -9,7 +9,7 @@ from app.api.deps import (
     weergavenaam,
 )
 from app.auth import CurrentUser, User
-from app.models import Document, DocumentStatus, Kennisbank, KennisbankLid
+from app.models import Document, DocumentStatus, Kennisbank, KennisbankLid, KennisbankVolgorde
 from app.schemas import (
     InzichtenStatus,
     KennisbankIn,
@@ -17,6 +17,7 @@ from app.schemas import (
     KennisbankPatch,
     LidIn,
     LidOut,
+    VolgordeIn,
 )
 from app.storage import verwijder_bestanden
 
@@ -62,15 +63,35 @@ def _out(kb: Kennisbank, user: User, documenten: int, leden: int) -> KennisbankO
 
 @router.get("", response_model=list[KennisbankOut])
 async def lijst(user: CurrentUser, session: Session):
-    """De eigen kennisbanken en die met de gebruiker gedeeld zijn."""
+    """De eigen kennisbanken en die met de gebruiker gedeeld zijn, in de volgorde die de
+    gebruiker koos. Wat nog geen plek heeft (nieuw, of net gedeeld), staat bovenaan, nieuwste
+    eerst."""
     rows = (
         await session.execute(
             select(Kennisbank, _aantal_documenten(), _aantal_leden())
+            .outerjoin(
+                KennisbankVolgorde,
+                (KennisbankVolgorde.kennisbank_id == Kennisbank.id)
+                & (KennisbankVolgorde.sub == user.sub),
+            )
             .where(is_lid(user.sub))
-            .order_by(Kennisbank.created_at.desc())
+            .order_by(KennisbankVolgorde.positie.asc().nulls_first(), Kennisbank.created_at.desc())
         )
     ).all()
     return [_out(kb, user, d, n) for kb, d, n in rows]
+
+
+@router.put("/volgorde", status_code=status.HTTP_204_NO_CONTENT)
+async def zet_volgorde(body: VolgordeIn, user: CurrentUser, session: Session):
+    """Legt de volgorde van de kennisbanken in de zijbalk vast, alleen voor deze gebruiker.
+    Kennisbanken die de gebruiker niet (meer) ziet, worden overgeslagen."""
+    zichtbaar = set(await session.scalars(select(Kennisbank.id).where(is_lid(user.sub))))
+    ids = [i for i in dict.fromkeys(body.ids) if i in zichtbaar]
+    await session.execute(delete(KennisbankVolgorde).where(KennisbankVolgorde.sub == user.sub))
+    session.add_all(
+        KennisbankVolgorde(sub=user.sub, kennisbank_id=i, positie=n) for n, i in enumerate(ids)
+    )
+    await session.commit()
 
 
 @router.post("", response_model=KennisbankOut, status_code=status.HTTP_201_CREATED)
@@ -210,4 +231,10 @@ async def verwijder_lid(sub: str, kb: ToegankelijkeKennisbank, user: CurrentUser
     if lid is None:
         raise HTTPException(404, "Lid niet gevonden.")
     await session.delete(lid)
+    # Wie de kennisbank niet meer ziet, heeft er ook geen plek meer voor in zijn zijbalk.
+    await session.execute(
+        delete(KennisbankVolgorde).where(
+            KennisbankVolgorde.kennisbank_id == kb.id, KennisbankVolgorde.sub == sub
+        )
+    )
     await session.commit()

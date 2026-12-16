@@ -160,3 +160,37 @@ async def test_delen_zonder_keycloak_503(client):
         f"/api/v1/kennisbanken/{kb['id']}/leden", json={"email": "bram@example.org"}
     )
     assert r.status_code == 503
+
+
+async def test_volgorde_is_per_gebruiker(client, kc):  # noqa: F811
+    gedeeld = await _gedeelde_kennisbank(client, kc)
+    a = (await client.post("/api/v1/kennisbanken", json={"naam": "A"}, headers=ANNA)).json()
+    b = (await client.post("/api/v1/kennisbanken", json={"naam": "B"}, headers=ANNA)).json()
+
+    async def namen(wie):
+        return [k["naam"] for k in (await client.get("/api/v1/kennisbanken", headers=wie)).json()]
+
+    # Zonder gekozen volgorde: nieuwste eerst.
+    assert await namen(ANNA) == ["B", "A", "HR"]
+
+    r = await client.put(
+        "/api/v1/kennisbanken/volgorde",
+        json={"ids": [gedeeld["id"], a["id"], b["id"]]},
+        headers=ANNA,
+    )
+    assert r.status_code == 204
+    assert await namen(ANNA) == ["HR", "A", "B"]
+
+    # Een kennisbank zonder plek (nieuw) komt bovenaan; Bram houdt zijn eigen volgorde, en
+    # kennisbanken die hij niet ziet, slaat de API over.
+    await client.post("/api/v1/kennisbanken", json={"naam": "C"}, headers=ANNA)
+    assert await namen(ANNA) == ["C", "HR", "A", "B"]
+    eigen = await client.post("/api/v1/kennisbanken", json={"naam": "Van Bram"}, headers=BRAM)
+    r = await client.put(
+        "/api/v1/kennisbanken/volgorde",
+        json={"ids": [a["id"], gedeeld["id"], eigen.json()["id"]]},
+        headers=BRAM,
+    )
+    assert r.status_code == 204
+    assert await namen(BRAM) == ["HR", "Van Bram"]
+    assert await namen(ANNA) == ["C", "HR", "A", "B"]

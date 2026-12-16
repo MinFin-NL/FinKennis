@@ -72,6 +72,20 @@ class KennisbankLid(Base):
     kennisbank: Mapped[Kennisbank] = relationship(back_populates="leden")
 
 
+class KennisbankVolgorde(Base):
+    """De volgorde waarin een gebruiker zijn kennisbanken in de zijbalk zet. Per gebruiker, want
+    een gedeelde kennisbank staat bij elk lid op een eigen plek. Een kennisbank zonder rij (nieuw
+    of net gedeeld) staat bovenaan."""
+
+    __tablename__ = "kennisbank_volgorde"
+
+    sub: Mapped[str] = mapped_column(String(255), primary_key=True)
+    kennisbank_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("kennisbank.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    positie: Mapped[int] = mapped_column(Integer)
+
+
 class Document(Base):
     __tablename__ = "document"
     __table_args__ = (UniqueConstraint("kennisbank_id", "sha256", name="uq_document_sha256"),)

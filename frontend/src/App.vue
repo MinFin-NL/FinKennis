@@ -26,6 +26,40 @@ const magBeheren = computed(() => authEnabled && !!ik.value?.beheerder);
 const accountNaam = computed(() => ik.value?.naam ?? gebruikersnaam() ?? 'Account');
 const huidig = computed(() => kennisbanken.value.find((k) => k.id === huidigId.value) ?? null);
 
+// Volgorde wijzigen: een navigatielijst kan in NLDD niet slepen (reorderable werkt alleen met
+// type="list"), dus zolang deze modus aan staat, wordt de zijbalk een gewone lijst met
+// sleepgrepen. Sleep met de muis of pak de greep en gebruik de pijltjestoetsen.
+const ordenen = ref(false);
+const volgordeFout = ref<string | null>(null);
+let volgordeTimer: number | undefined;
+
+function verplaats(e: Event) {
+  const { fromIndex, toIndex } = (e as CustomEvent<{ fromIndex: number; toIndex: number }>).detail;
+  const lijst = [...kennisbanken.value];
+  const [kb] = lijst.splice(fromIndex, 1);
+  lijst.splice(toIndex, 0, kb);
+  kennisbanken.value = lijst;
+  // Met de pijltjestoetsen komen er snel meerdere stappen achter elkaar: één keer bewaren.
+  window.clearTimeout(volgordeTimer);
+  volgordeTimer = window.setTimeout(bewaarVolgorde, 600);
+}
+
+async function bewaarVolgorde() {
+  window.clearTimeout(volgordeTimer);
+  volgordeTimer = undefined;
+  try {
+    await api.zetVolgorde(kennisbanken.value.map((k) => k.id));
+    volgordeFout.value = null;
+  } catch (e) {
+    volgordeFout.value = (e as Error).message;
+  }
+}
+
+function klaarMetOrdenen() {
+  ordenen.value = false;
+  if (volgordeTimer !== undefined) bewaarVolgorde();
+}
+
 async function laad() {
   try {
     kennisbanken.value = await api.kennisbanken();
@@ -71,7 +105,10 @@ onMounted(() => {
     .then((m) => (ik.value = m))
     .catch(() => (ik.value = null));
 });
-onUnmounted(() => window.removeEventListener('hashchange', leesHash));
+onUnmounted(() => {
+  window.removeEventListener('hashchange', leesHash);
+  if (volgordeTimer !== undefined) bewaarVolgorde();
+});
 </script>
 
 <template>
@@ -92,6 +129,13 @@ onUnmounted(() => window.removeEventListener('hashchange', leesHash));
           <nldd-split-view-pane slot="primary-sidebar" has-content background="tinted">
             <nldd-page accessible-label="Kennisbanken">
               <nldd-top-title-bar slot="header" text="FinKennis" heading-level="2">
+                <nldd-icon-button
+                  v-if="kennisbanken.length > 1 && !ordenen"
+                  slot="toolbar"
+                  icon="arrow-up-arrow-down"
+                  text="Volgorde wijzigen"
+                  @click="ordenen = true"
+                ></nldd-icon-button>
                 <nldd-icon-button
                   slot="toolbar"
                   icon="plus"
@@ -128,6 +172,29 @@ onUnmounted(() => window.removeEventListener('hashchange', leesHash));
                   <nldd-button slot="actions" text="Opnieuw proberen" @click="laad"></nldd-button>
                 </nldd-banner>
                 <nldd-activity-indicator v-else-if="!geladen"></nldd-activity-indicator>
+                <nldd-container v-else-if="ordenen" gap="12">
+                  <nldd-banner
+                    v-if="volgordeFout"
+                    variant="critical"
+                    text="Volgorde bewaren mislukt"
+                    :supporting-text="volgordeFout"
+                  >
+                    <nldd-button slot="actions" text="Opnieuw proberen" @click="bewaarVolgorde"></nldd-button>
+                  </nldd-banner>
+                  <nldd-list
+                    reorderable
+                    accessible-label="Volgorde van de kennisbanken"
+                    @nldd-reorder="verplaats"
+                  >
+                    <nldd-list-item v-for="kb in kennisbanken" :key="kb.id">
+                      <nldd-drag-handle-cell reorderable-only></nldd-drag-handle-cell>
+                      <nldd-icon-cell :icon="kb.eigen && !kb.aantalLeden ? 'books-vertical' : 'person-2'"></nldd-icon-cell>
+                      <nldd-spacer-cell size="8"></nldd-spacer-cell>
+                      <nldd-text-cell :text="kb.naam" :supporting-text="ondertitel(kb)"></nldd-text-cell>
+                    </nldd-list-item>
+                  </nldd-list>
+                  <nldd-button appearance="primary" text="Klaar" width="full" @click="klaarMetOrdenen"></nldd-button>
+                </nldd-container>
                 <nldd-list v-else type="navigation" accessible-label="Kennisbanken">
                   <nldd-list-item
                     v-for="kb in kennisbanken"

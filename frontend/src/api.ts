@@ -166,6 +166,9 @@ export const api = {
     }),
   verwijderKennisbank: (id: string) =>
     request<void>(`/kennisbanken/${id}`, { method: 'DELETE' }),
+  /** De volgorde van de kennisbanken in de zijbalk, alleen voor mij; bovenste eerst. */
+  zetVolgorde: (ids: string[]) =>
+    request<void>('/kennisbanken/volgorde', { method: 'PUT', body: JSON.stringify({ ids }) }),
 
   leden: (kbId: string) => request<Lid[]>(`/kennisbanken/${kbId}/leden`),
   deel: (kbId: string, email: string) =>

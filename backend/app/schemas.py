@@ -21,6 +21,10 @@ class KennisbankPatch(Schema):
     omschrijving: str | None = Field(default=None, max_length=2000)
 
 
+class VolgordeIn(Schema):
+    ids: list[uuid.UUID] = Field(max_length=1000, description="Kennisbanken, bovenste eerst")
+
+
 class KennisbankOut(Schema):
     id: uuid.UUID
     naam: str

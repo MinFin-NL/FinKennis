@@ -9,6 +9,10 @@ project volgt [Semantic Versioning](https://semver.org/lang/nl/).
 
 ### Toegevoegd
 
+- Volgorde van de kennisbanken in de zijbalk wijzigen door te slepen (knop "Volgorde
+  wijzigen"; met het toetsenbord via de sleepgreep en de pijltjestoetsen). De volgorde is per
+  gebruiker, ook voor gedeelde kennisbanken, en wordt bewaard via `PUT /kennisbanken/volgorde`.
+  Een nieuwe of net gedeelde kennisbank staat bovenaan. Migratie `0006`.
 - Kennisbanken delen. De eigenaar deelt een kennisbank op e-mailadres met een andere gebruiker
   (`/kennisbanken/{id}/leden`). Leden zien alle documenten en alle gesprekken, ook die van vóór
   het delen, voegen documenten toe en vragen door in elkaars gesprekken; bij elke vraag staat
