@@ -10,6 +10,19 @@ export interface Kennisbank {
   omschrijving: string;
   createdAt: string;
   aantalDocumenten: number;
+  /** De gebruiker is de eigenaar; anders is de kennisbank met hem gedeeld. */
+  eigen: boolean;
+  ownerNaam: string | null;
+  aantalLeden: number;
+}
+
+/** Wie een kennisbank ziet: de eigenaar en de leden met wie hij gedeeld is. */
+export interface Lid {
+  sub: string;
+  email: string | null;
+  naam: string | null;
+  eigenaar: boolean;
+  zelf: boolean;
 }
 
 export interface KbDocument {
@@ -62,6 +75,8 @@ export type Modus = 'chat' | 'vraag' | 'inzichten';
 export interface Bericht {
   id: string;
   rol: 'user' | 'assistant';
+  /** Wie de vraag stelde; in een gedeelde kennisbank kan dat iemand anders zijn. */
+  auteurNaam: string | null;
   modus: Modus;
   inhoud: string;
   bronnen: Bron[];
@@ -73,6 +88,9 @@ export interface Gesprek {
   kennisbankId: string;
   titel: string;
   createdAt: string;
+  ownerNaam: string | null;
+  /** De gebruiker begon het gesprek. */
+  eigen: boolean;
 }
 
 export interface GesprekDetail extends Gesprek {
@@ -148,6 +166,12 @@ export const api = {
     }),
   verwijderKennisbank: (id: string) =>
     request<void>(`/kennisbanken/${id}`, { method: 'DELETE' }),
+
+  leden: (kbId: string) => request<Lid[]>(`/kennisbanken/${kbId}/leden`),
+  deel: (kbId: string, email: string) =>
+    request<Lid>(`/kennisbanken/${kbId}/leden`, { method: 'POST', body: JSON.stringify({ email }) }),
+  verwijderLid: (kbId: string, sub: string) =>
+    request<void>(`/kennisbanken/${kbId}/leden/${encodeURIComponent(sub)}`, { method: 'DELETE' }),
 
   documenten: (kbId: string) => request<KbDocument[]>(`/kennisbanken/${kbId}/documenten`),
   upload: (kbId: string, bestanden: File[]) => {

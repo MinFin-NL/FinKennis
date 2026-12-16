@@ -64,8 +64,12 @@ invulhulp; zie [Uitrollen naar Azure](#uitrollen-naar-azure).
 - **Gesprekken.** Gesprekken blijven bewaard per kennisbank. Vervolgvragen als "en voor
   deeltijders?" worden met het eerdere gesprek herschreven tot een zelfstandige zoekvraag.
   Een gesprek kun je verwijderen.
+- **Delen.** De eigenaar deelt een kennisbank op e-mailadres met collega's die FinKennis
+  gebruiken. Leden zien alle documenten en alle gesprekken, voegen documenten toe en stellen
+  vragen, ook in elkaars gesprekken. Wijzigen, documenten verwijderen en delen blijft bij de
+  eigenaar; een lid kan de kennisbank zelf verlaten.
 - **Inloggen en gebruikersbeheer.** Optioneel inloggen via Keycloak (SSO). Elke gebruiker ziet
-  alleen zijn eigen kennisbanken. Beheerders maken gebruikers aan, resetten wachtwoorden en
+  alleen zijn eigen kennisbanken en die met hem gedeeld zijn. Beheerders maken gebruikers aan, resetten wachtwoorden en
   kennen rollen toe vanuit de app zelf.
 - **Lokaal of in Azure.** Lokaal draait alles op Ollama en verlaat geen document je machine.
   In Azure gebruikt FinKennis Azure OpenAI.
@@ -162,13 +166,17 @@ voor Docker Compose.
 
 Met `AUTH_MODE=oidc` ziet wie niet is ingelogd eerst een landingspagina met de knop "Inloggen
 met SSO". Elke gebruiker heeft zijn eigen kennisbanken en gesprekken. Een kennisbank van een
-ander geeft een 404: de API verraadt niet dat hij bestaat.
+ander geeft een 404, tenzij die met hem gedeeld is: de API verraadt niet dat hij bestaat.
+
+Delen (`POST /api/v1/kennisbanken/{id}/leden`) zoekt de collega op e-mailadres op in Keycloak,
+met hetzelfde service account als gebruikersbeheer (rol `view-users`). Delen werkt daarom
+alleen met `AUTH_MODE=oidc`.
 
 Er zijn twee realm-rollen:
 
 | Rol | Mag |
 | --- | --- |
-| `gebruiker` | Eigen kennisbanken maken, documenten uploaden en er vragen over stellen. |
+| `gebruiker` | Eigen kennisbanken maken, delen, documenten uploaden en er vragen over stellen. |
 | `beheerder` | Daarnaast gebruikersbeheer, via het accountmenu rechtsboven in de zijbalk. |
 
 Gebruikersbeheer werkt zoals in de invulhulp: een beheerder maakt een gebruiker aan, die

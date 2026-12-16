@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { api, stelVraag, type Bericht, type Gesprek, type InzichtenStatus, type Kennisbank, type Voortgang } from '../api';
 import AntwoordTekst from './AntwoordTekst.vue';
 import BevestigDialog from './BevestigDialog.vue';
 import InzichtenVoortgang from './InzichtenVoortgang.vue';
 
-const props = defineProps<{ kennisbank: Kennisbank; inzichten: InzichtenStatus | null }>();
+const props = defineProps<{ kennisbank: Kennisbank; inzichten: InzichtenStatus | null; mijnNaam: string | null }>();
+
+// In een gedeelde kennisbank zien alle leden alle gesprekken; dan staat erbij wie wat vroeg.
+const gedeeld = computed(() => !props.kennisbank.eigen || props.kennisbank.aantalLeden > 0);
+// Een gesprek verwijdert wie het begon, of de eigenaar van de kennisbank.
+function magVerwijderen(g: Gesprek) {
+  return g.eigen || props.kennisbank.eigen;
+}
 
 // Er is één manier van vragen. Deze voorbeelden maken zichtbaar dat je ook kunt vragen wat er
 // opvalt over de documenten heen (daarvoor zijn de inzichten), niet alleen naar feiten.
@@ -141,8 +148,24 @@ async function verstuur(vraag: string) {
       actief.value = await api.maakGesprek(props.kennisbank.id);
     }
     const nu = new Date().toISOString();
-    berichten.value.push({ id: `v-${nu}`, rol: 'user', modus: 'chat', inhoud: vraag, bronnen: [], createdAt: nu });
-    berichten.value.push({ id: `a-${nu}`, rol: 'assistant', modus: 'chat', inhoud: '', bronnen: [], createdAt: nu });
+    berichten.value.push({
+      id: `v-${nu}`,
+      rol: 'user',
+      auteurNaam: props.mijnNaam,
+      modus: 'chat',
+      inhoud: vraag,
+      bronnen: [],
+      createdAt: nu,
+    });
+    berichten.value.push({
+      id: `a-${nu}`,
+      rol: 'assistant',
+      auteurNaam: null,
+      modus: 'chat',
+      inhoud: '',
+      bronnen: [],
+      createdAt: nu,
+    });
     // Via de reactieve array muteren, zodat Vue elke token ziet.
     const antwoord = berichten.value[berichten.value.length - 1];
     koppelScroll();
@@ -201,6 +224,12 @@ function geciteerd(b: Bericht) {
 function datum(iso: string) {
   return new Date(iso).toLocaleString('nl-NL', { dateStyle: 'medium', timeStyle: 'short' });
 }
+
+function gesprekInfo(g: Gesprek) {
+  if (!gedeeld.value) return datum(g.createdAt);
+  const wie = g.eigen ? 'jij' : (g.ownerNaam ?? 'een collega');
+  return `${datum(g.createdAt)} · gestart door ${wie}`;
+}
 </script>
 
 <template>
@@ -214,7 +243,7 @@ function datum(iso: string) {
         @click="nieuw"
       ></nldd-button>
       <nldd-button
-        v-if="actief"
+        v-if="actief && magVerwijderen(actief)"
         appearance="secondary"
         start-icon="trash"
         text="Verwijder gesprek"
@@ -270,11 +299,16 @@ function datum(iso: string) {
             <nldd-list-item-segment button width="full" @click="open(g)">
               <nldd-icon-cell icon="message-rectangle-text"></nldd-icon-cell>
               <nldd-spacer-cell size="8"></nldd-spacer-cell>
-              <nldd-text-cell :text="g.titel" :supporting-text="datum(g.createdAt)"></nldd-text-cell>
+              <nldd-text-cell :text="g.titel" :supporting-text="gesprekInfo(g)"></nldd-text-cell>
               <nldd-spacer-cell size="12"></nldd-spacer-cell>
               <nldd-icon-cell size="20" color="secondary" icon="chevron-right"></nldd-icon-cell>
             </nldd-list-item-segment>
-            <nldd-list-item-segment button :accessible-label="`${g.titel} verwijderen`" @click="teVerwijderen = g">
+            <nldd-list-item-segment
+              v-if="magVerwijderen(g)"
+              button
+              :accessible-label="`${g.titel} verwijderen`"
+              @click="teVerwijderen = g"
+            >
               <nldd-icon-cell size="20" color="secondary" icon="trash"></nldd-icon-cell>
             </nldd-list-item-segment>
           </nldd-list-item>
@@ -289,6 +323,7 @@ function datum(iso: string) {
              vraag als blok over de volle breedte. -->
         <nldd-box v-if="b.rol === 'user'" background="accent-tinted">
           <nldd-container padding="12" gap="8">
+            <nldd-text v-if="gedeeld && b.auteurNaam" size="sm" color="secondary">{{ b.auteurNaam }}</nldd-text>
             <nldd-tag v-if="b.modus === 'inzichten'" size="sm" color="accent" icon="sparkles" text="Inzichten"></nldd-tag>
             <span class="vraag-tekst">{{ b.inhoud }}</span>
           </nldd-container>

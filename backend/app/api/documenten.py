@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import select, update
 
-from app.api.deps import EigenKennisbank, Session
+from app.api.deps import EigenKennisbank, Session, ToegankelijkeKennisbank
 from app.config import Settings, get_settings
 from app.models import Chunk, Document, DocumentStatus, Inzicht
 from app.rag.parsing import ONDERSTEUNDE_EXTENSIES
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/kennisbanken/{kennisbank_id}/documenten", tags=["Doc
 
 
 @router.get("", response_model=list[DocumentOut])
-async def lijst(kb: EigenKennisbank, session: Session):
+async def lijst(kb: ToegankelijkeKennisbank, session: Session):
     return (
         await session.scalars(
             select(Document)
@@ -28,7 +28,7 @@ async def lijst(kb: EigenKennisbank, session: Session):
 
 @router.post("", response_model=UploadResultaat, status_code=status.HTTP_202_ACCEPTED)
 async def upload(
-    kb: EigenKennisbank,
+    kb: ToegankelijkeKennisbank,
     session: Session,
     settings: Annotated[Settings, Depends(get_settings)],
     bestanden: Annotated[list[UploadFile], File(description="Een of meer documenten")],
@@ -87,6 +87,7 @@ async def upload(
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def verwijder(document_id: uuid.UUID, kb: EigenKennisbank, session: Session):
+    """Alleen de eigenaar verwijdert documenten; leden kunnen ze wel toevoegen."""
     doc = await session.scalar(
         select(Document).where(Document.id == document_id, Document.kennisbank_id == kb.id)
     )
@@ -108,7 +109,7 @@ async def _eigen_document(document_id: uuid.UUID, kb, session) -> Document:
 
 
 @router.get("/{document_id}/inzichten", response_model=list[InzichtOut])
-async def inzichten(document_id: uuid.UUID, kb: EigenKennisbank, session: Session):
+async def inzichten(document_id: uuid.UUID, kb: ToegankelijkeKennisbank, session: Session):
     """De inzichten die uit het hele document zijn gehaald, belangrijkste eerst, met de
     fragmenten waar ze op steunen."""
     doc = await _eigen_document(document_id, kb, session)
@@ -141,7 +142,9 @@ async def inzichten(document_id: uuid.UUID, kb: EigenKennisbank, session: Sessio
 @router.post(
     "/{document_id}/inzichten", response_model=DocumentOut, status_code=status.HTTP_202_ACCEPTED
 )
-async def maak_inzichten_opnieuw(document_id: uuid.UUID, kb: EigenKennisbank, session: Session):
+async def maak_inzichten_opnieuw(
+    document_id: uuid.UUID, kb: ToegankelijkeKennisbank, session: Session
+):
     """Zet het document opnieuw in de wachtrij voor inzichten, bijvoorbeeld na een fout.
     De huidige inzichten blijven bruikbaar tot de nieuwe klaar zijn."""
     doc = await _eigen_document(document_id, kb, session)

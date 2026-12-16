@@ -82,5 +82,15 @@ class KeycloakAdmin:
             raise HTTPException(502, f"De realm-rol '{naam}' bestaat niet in Keycloak.")
         return resp.json()
 
+    async def zoek_op_email(self, email: str) -> dict | None:
+        """Een actieve gebruiker met precies dit e-mailadres, of None."""
+        resp = await self.request("GET", "/users", params={"email": email, "exact": "true"})
+        if resp.status_code != 200:
+            raise HTTPException(502, "Gebruiker opzoeken is mislukt.")
+        for u in resp.json():
+            if (u.get("email") or "").lower() == email.lower() and u.get("enabled", False):
+                return u
+        return None
+
     async def aclose(self) -> None:
         await self._http.aclose()

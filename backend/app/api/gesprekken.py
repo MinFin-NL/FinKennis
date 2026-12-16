@@ -5,7 +5,7 @@ import uuid
 from typing import Annotated
 
 import openai
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic_ai.exceptions import AgentRunError
 from pydantic_ai.models import Model
@@ -13,12 +13,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import EigenGesprek, EigenKennisbank, Session
-from app.auth import CurrentUser
+from app.api.deps import Session, ToegankelijkeKennisbank, ToegankelijkGesprek, weergavenaam
+from app.auth import CurrentUser, User
 from app.config import Settings, get_settings
 from app.db import SessionLocal
 from app.llm import EmbedClient, EmbedError
-from app.models import Bericht, Gesprek
+from app.models import Bericht, Gesprek, Kennisbank
 from app.rag.alles import Lezer, verzamel
 from app.rag.embedding import embed_query
 from app.rag.generation import (
@@ -49,38 +49,62 @@ router = APIRouter(prefix="/gesprekken", tags=["Gesprekken"])
 NIEUW_GESPREK = "Nieuw gesprek"
 
 
+def _out(gesprek: Gesprek, user: User, schema=GesprekOut):
+    return schema.model_validate(gesprek).model_copy(
+        update={"eigen": gesprek.owner_sub == user.sub}
+    )
+
+
 @kb_router.get("", response_model=list[GesprekOut])
-async def lijst(kb: EigenKennisbank, user: CurrentUser, session: Session):
-    return (
-        await session.scalars(
-            select(Gesprek)
-            .where(Gesprek.kennisbank_id == kb.id, Gesprek.owner_sub == user.sub)
-            .order_by(Gesprek.created_at.desc())
-        )
-    ).all()
+async def lijst(kb: ToegankelijkeKennisbank, user: CurrentUser, session: Session):
+    """Alle gesprekken in de kennisbank. In een gedeelde kennisbank zijn dat ook de gesprekken
+    van de andere leden."""
+    gesprekken = await session.scalars(
+        select(Gesprek).where(Gesprek.kennisbank_id == kb.id).order_by(Gesprek.created_at.desc())
+    )
+    return [_out(g, user) for g in gesprekken]
 
 
 @kb_router.post("", response_model=GesprekOut, status_code=status.HTTP_201_CREATED)
 async def maak(
-    body: GesprekIn, kb: EigenKennisbank, user: CurrentUser, session: Session, response: Response
+    body: GesprekIn,
+    kb: ToegankelijkeKennisbank,
+    user: CurrentUser,
+    session: Session,
+    response: Response,
 ):
-    gesprek = Gesprek(kennisbank_id=kb.id, owner_sub=user.sub, titel=body.titel or NIEUW_GESPREK)
+    gesprek = Gesprek(
+        kennisbank_id=kb.id,
+        owner_sub=user.sub,
+        owner_naam=weergavenaam(user),
+        titel=body.titel or NIEUW_GESPREK,
+    )
     session.add(gesprek)
     await session.commit()
     await session.refresh(gesprek)
     response.headers["Location"] = f"/api/v1/gesprekken/{gesprek.id}"
-    return gesprek
+    return _out(gesprek, user)
 
 
 @router.get("/{gesprek_id}", response_model=GesprekDetail)
-async def lees(gesprek: EigenGesprek, session: Session):
-    return await session.scalar(
+async def lees(gesprek: ToegankelijkGesprek, user: CurrentUser, session: Session):
+    detail = await session.scalar(
         select(Gesprek).where(Gesprek.id == gesprek.id).options(selectinload(Gesprek.berichten))
     )
+    return _out(detail, user, GesprekDetail)
 
 
 @router.delete("/{gesprek_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def verwijder(gesprek: EigenGesprek, session: Session):
+async def verwijder(gesprek: ToegankelijkGesprek, user: CurrentUser, session: Session):
+    """Wie het gesprek begon of de eigenaar van de kennisbank mag het verwijderen."""
+    if gesprek.owner_sub != user.sub:
+        eigenaar = await session.scalar(
+            select(Kennisbank.owner_sub).where(Kennisbank.id == gesprek.kennisbank_id)
+        )
+        if eigenaar != user.sub:
+            raise HTTPException(
+                403, "Alleen wie het gesprek begon of de eigenaar van de kennisbank mag dit."
+            )
     await session.delete(gesprek)
     await session.commit()
 
@@ -191,7 +215,8 @@ def _sse(event: str, data) -> str:
 )
 async def stel_vraag(
     body: BerichtIn,
-    gesprek: EigenGesprek,
+    gesprek: ToegankelijkGesprek,
+    user: CurrentUser,
     session: Session,
     request: Request,
     settings: Annotated[Settings, Depends(get_settings)],
@@ -226,7 +251,16 @@ async def stel_vraag(
     geschiedenis = [(b.rol, b.inhoud) for b in reversed(eerdere)]
 
     modus = "chat"
-    session.add(Bericht(gesprek_id=gesprek.id, rol="user", modus=modus, inhoud=vraag, bronnen=[]))
+    session.add(
+        Bericht(
+            gesprek_id=gesprek.id,
+            rol="user",
+            auteur_naam=weergavenaam(user),
+            modus=modus,
+            inhoud=vraag,
+            bronnen=[],
+        )
+    )
     if gesprek.titel == NIEUW_GESPREK:
         gesprek.titel = vraag[:80] + ("…" if len(vraag) > 80 else "")
     await session.commit()

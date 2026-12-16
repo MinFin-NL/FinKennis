@@ -9,6 +9,11 @@ project volgt [Semantic Versioning](https://semver.org/lang/nl/).
 
 ### Toegevoegd
 
+- Kennisbanken delen. De eigenaar deelt een kennisbank op e-mailadres met een andere gebruiker
+  (`/kennisbanken/{id}/leden`). Leden zien alle documenten en alle gesprekken, ook die van vóór
+  het delen, voegen documenten toe en vragen door in elkaars gesprekken; bij elke vraag staat
+  wie hem stelde. Wijzigen, verwijderen, documenten verwijderen en delen blijft bij de
+  eigenaar. Een gesprek verwijdert wie het begon of de eigenaar. Migratie `0005`.
 - Vragen over alle documenten (map-reduce). Een eerste stap met het taalmodel bepaalt per vraag
   de zoekvraag, of alle documenten gelezen moeten worden ("in hoeveel documenten…", een
   overzicht over alles) en welke termen te tellen. Zo ja, dan worden alle documenten met een

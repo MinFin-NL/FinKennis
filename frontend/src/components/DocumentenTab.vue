@@ -208,16 +208,19 @@ onUnmounted(() => window.clearTimeout(timer));
             ></nldd-icon-button>
           </nldd-cell>
         </template>
-        <nldd-spacer-cell size="8"></nldd-spacer-cell>
-        <nldd-cell>
-          <nldd-icon-button
-            icon="trash"
-            appearance="neutral-transparent"
-            size="sm"
-            :text="`${d.bestandsnaam} verwijderen`"
-            @click="teVerwijderen = d"
-          ></nldd-icon-button>
-        </nldd-cell>
+        <!-- Leden van een gedeelde kennisbank voegen documenten toe; verwijderen doet de eigenaar. -->
+        <template v-if="kennisbank.eigen">
+          <nldd-spacer-cell size="8"></nldd-spacer-cell>
+          <nldd-cell>
+            <nldd-icon-button
+              icon="trash"
+              appearance="neutral-transparent"
+              size="sm"
+              :text="`${d.bestandsnaam} verwijderen`"
+              @click="teVerwijderen = d"
+            ></nldd-icon-button>
+          </nldd-cell>
+        </template>
       </nldd-list-item>
       <nldd-inline-dialog
         slot="empty"

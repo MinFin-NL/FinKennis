@@ -37,6 +37,12 @@ async function laad() {
   }
 }
 
+function ondertitel(kb: Kennisbank) {
+  const documenten = kb.aantalDocumenten === 1 ? '1 document' : `${kb.aantalDocumenten} documenten`;
+  if (!kb.eigen) return `${documenten} · gedeeld door ${kb.ownerNaam ?? 'een collega'}`;
+  return kb.aantalLeden ? `${documenten} · gedeeld` : documenten;
+}
+
 function aangemaakt(kb: Kennisbank) {
   kennisbanken.value.unshift(kb);
   window.location.hash = `#/kennisbanken/${kb.id}`;
@@ -129,12 +135,9 @@ onUnmounted(() => window.removeEventListener('hashchange', leesHash));
                     :href="`#/kennisbanken/${kb.id}`"
                     :current="kb.id === huidigId"
                   >
-                    <nldd-icon-cell icon="books-vertical"></nldd-icon-cell>
+                    <nldd-icon-cell :icon="kb.eigen && !kb.aantalLeden ? 'books-vertical' : 'person-2'"></nldd-icon-cell>
                     <nldd-spacer-cell size="8"></nldd-spacer-cell>
-                    <nldd-text-cell
-                      :text="kb.naam"
-                      :supporting-text="kb.aantalDocumenten === 1 ? '1 document' : `${kb.aantalDocumenten} documenten`"
-                    ></nldd-text-cell>
+                    <nldd-text-cell :text="kb.naam" :supporting-text="ondertitel(kb)"></nldd-text-cell>
                   </nldd-list-item>
                   <nldd-inline-dialog
                     slot="empty"
@@ -162,6 +165,7 @@ onUnmounted(() => window.removeEventListener('hashchange', leesHash));
               v-else-if="huidig"
               :key="huidig.id"
               :kennisbank="huidig"
+              :mijn-naam="ik?.naam ?? ik?.email ?? null"
               @bijgewerkt="bijgewerkt"
               @verwijderd="verwijderd"
               @terug="naarLijst"

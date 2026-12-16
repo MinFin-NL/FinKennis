@@ -37,7 +37,10 @@ class FakeKeycloak:
             return httpx.Response(200, json={"id": f"rol-{naam}", "name": naam})
 
         if pad == "/users" and req.method == "GET":
-            return httpx.Response(200, json=list(self.users.values()))
+            users = list(self.users.values())
+            if email := req.url.params.get("email"):
+                users = [u for u in users if u["email"] == email]
+            return httpx.Response(200, json=users)
         if pad == "/users" and req.method == "POST":
             if any(u["email"] == body["email"] for u in self.users.values()):
                 return httpx.Response(409)

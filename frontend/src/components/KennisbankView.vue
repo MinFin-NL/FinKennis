@@ -4,14 +4,17 @@ import { api, type InzichtenStatus, type Kennisbank } from '../api';
 import BevestigDialog from './BevestigDialog.vue';
 import ChatInvoer from './ChatInvoer.vue';
 import ChatTab from './ChatTab.vue';
+import DelenSheet from './DelenSheet.vue';
 import DocumentenTab from './DocumentenTab.vue';
 import KennisbankSheet from './KennisbankSheet.vue';
 
-const props = defineProps<{ kennisbank: Kennisbank }>();
+// mijnNaam: hoe mijn eigen vragen in een gedeeld gesprek heten, tot het gesprek opnieuw laadt.
+const props = defineProps<{ kennisbank: Kennisbank; mijnNaam: string | null }>();
 const emit = defineEmits<{ bijgewerkt: [kb: Kennisbank]; verwijderd: [id: string]; terug: [] }>();
 
 const tab = ref<'chat' | 'documenten'>(props.kennisbank.aantalDocumenten ? 'chat' : 'documenten');
 const sheetOpen = ref(false);
+const delenOpen = ref(false);
 const verwijderOpen = ref(false);
 const chat = ref<InstanceType<typeof ChatTab> | null>(null);
 
@@ -83,8 +86,21 @@ function documentenGewijzigd(aantal: number) {
       collapse-anchor="kennisbank-titel"
       @back="emit('terug')"
     >
-      <nldd-icon-button slot="toolbar" icon="pencil" text="Kennisbank bewerken" @click="sheetOpen = true"></nldd-icon-button>
       <nldd-icon-button
+        slot="toolbar"
+        :icon="kennisbank.eigen ? 'share' : 'person-2'"
+        :text="kennisbank.eigen ? 'Kennisbank delen' : 'Gedeeld met jou: wie heeft toegang'"
+        @click="delenOpen = true"
+      ></nldd-icon-button>
+      <nldd-icon-button
+        v-if="kennisbank.eigen"
+        slot="toolbar"
+        icon="pencil"
+        text="Kennisbank bewerken"
+        @click="sheetOpen = true"
+      ></nldd-icon-button>
+      <nldd-icon-button
+        v-if="kennisbank.eigen"
         slot="toolbar"
         icon="trash"
         text="Kennisbank verwijderen"
@@ -101,6 +117,18 @@ function documentenGewijzigd(aantal: number) {
           :text="kennisbank.naam"
           :supporting-text="kennisbank.omschrijving || undefined"
         ></nldd-title>
+        <nldd-container v-if="!kennisbank.eigen || kennisbank.aantalLeden" layout="row">
+          <nldd-tag
+            size="sm"
+            color="accent"
+            icon="person-2"
+            :text="
+              kennisbank.eigen
+                ? `Gedeeld met ${kennisbank.aantalLeden === 1 ? '1 collega' : `${kennisbank.aantalLeden} collega's`}`
+                : `Gedeeld door ${kennisbank.ownerNaam ?? 'een collega'}`
+            "
+          ></nldd-tag>
+        </nldd-container>
         <nldd-tab-bar accessible-label="Onderdelen" @select="kiesTab">
           <nldd-tab-bar-item data-tab="chat" icon="message-rectangle-text" text="Chat" :current="tab === 'chat'"></nldd-tab-bar-item>
           <nldd-tab-bar-item
@@ -112,7 +140,14 @@ function documentenGewijzigd(aantal: number) {
         </nldd-tab-bar>
       </nldd-container>
 
-      <ChatTab v-if="tab === 'chat'" ref="chat" :kennisbank="kennisbank" :inzichten="inzichten" @naar-documenten="tab = 'documenten'" />
+      <ChatTab
+        v-if="tab === 'chat'"
+        ref="chat"
+        :kennisbank="kennisbank"
+        :inzichten="inzichten"
+        :mijn-naam="mijnNaam"
+        @naar-documenten="tab = 'documenten'"
+      />
       <DocumentenTab v-else :kennisbank="kennisbank" @gewijzigd="documentenGewijzigd" />
     </nldd-simple-section>
 
@@ -134,10 +169,17 @@ function documentenGewijzigd(aantal: number) {
       @close="sheetOpen = false"
       @opgeslagen="emit('bijgewerkt', { ...$event, aantalDocumenten: kennisbank.aantalDocumenten })"
     />
+    <DelenSheet
+      :open="delenOpen"
+      :kennisbank="kennisbank"
+      @close="delenOpen = false"
+      @gewijzigd="(aantalLeden) => emit('bijgewerkt', { ...kennisbank, aantalLeden })"
+      @verlaten="emit('verwijderd', kennisbank.id)"
+    />
     <BevestigDialog
       :open="verwijderOpen"
       :text="`${kennisbank.naam} verwijderen?`"
-      supporting-text="De kennisbank, alle documenten en alle gesprekken worden verwijderd. Dit kun je niet ongedaan maken."
+      supporting-text="De kennisbank, alle documenten en alle gesprekken worden verwijderd, ook voor de collega's met wie je hem deelt. Dit kun je niet ongedaan maken."
       actie="Verwijder"
       @close="verwijderOpen = false"
       @bevestig="verwijder"

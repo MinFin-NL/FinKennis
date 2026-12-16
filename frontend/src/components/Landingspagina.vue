@@ -29,7 +29,7 @@ const kenmerken = [
     icon: 'shield-lock',
     titel: 'Blijft binnen de deur',
     tekst:
-      'Het taalmodel draait op eigen servers: documenten gaan niet naar een externe AI-dienst. Je kennisbanken en gesprekken zijn alleen voor jou zichtbaar.',
+      'Het taalmodel draait op eigen servers: documenten gaan niet naar een externe AI-dienst. Je kennisbanken en gesprekken zijn alleen voor jou zichtbaar, tot je een kennisbank met collega’s deelt.',
   },
 ];
 </script>

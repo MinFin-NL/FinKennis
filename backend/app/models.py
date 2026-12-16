@@ -40,6 +40,8 @@ class Kennisbank(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     owner_sub: Mapped[str] = mapped_column(String(255), index=True)
+    # Naam van de eigenaar zoals leden die zien ('Gedeeld door ...'); bijgewerkt bij het delen.
+    owner_naam: Mapped[str | None] = mapped_column(String(255))
     naam: Mapped[str] = mapped_column(String(200))
     omschrijving: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -47,6 +49,27 @@ class Kennisbank(Base):
     documenten: Mapped[list["Document"]] = relationship(
         back_populates="kennisbank", cascade="all, delete-orphan", passive_deletes=True
     )
+    leden: Mapped[list["KennisbankLid"]] = relationship(
+        back_populates="kennisbank", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class KennisbankLid(Base):
+    """Een gebruiker met wie de eigenaar de kennisbank deelt. Een lid ziet alle documenten en
+    alle gesprekken, voegt documenten toe en stelt vragen; beheren (wijzigen, verwijderen,
+    delen) blijft bij de eigenaar."""
+
+    __tablename__ = "kennisbank_lid"
+
+    kennisbank_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("kennisbank.id", ondelete="CASCADE"), primary_key=True
+    )
+    sub: Mapped[str] = mapped_column(String(255), primary_key=True, index=True)
+    email: Mapped[str] = mapped_column(String(254))
+    naam: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    kennisbank: Mapped[Kennisbank] = relationship(back_populates="leden")
 
 
 class Document(Base):
@@ -160,6 +183,7 @@ class Gesprek(Base):
         ForeignKey("kennisbank.id", ondelete="CASCADE"), index=True
     )
     owner_sub: Mapped[str] = mapped_column(String(255), index=True)
+    owner_naam: Mapped[str | None] = mapped_column(String(255))
     titel: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -179,6 +203,8 @@ class Bericht(Base):
         ForeignKey("gesprek.id", ondelete="CASCADE"), index=True
     )
     rol: Mapped[str] = mapped_column(String(20))
+    # Wie de vraag stelde: in een gedeelde kennisbank kan iedereen in een gesprek doorvragen.
+    auteur_naam: Mapped[str | None] = mapped_column(String(255))
     modus: Mapped[str] = mapped_column(String(20), default="vraag", server_default="vraag")
     inhoud: Mapped[str] = mapped_column(Text)
     bronnen: Mapped[list[dict]] = mapped_column(JSONB, default=list)

@@ -1,8 +1,9 @@
 """Wie ben ik, en gebruikersbeheer voor beheerders.
 
-Gebruikers staan in Keycloak; FinKennis bewaart zelf alleen hun sub als eigenaar van
-kennisbanken en gesprekken. Een nieuwe gebruiker krijgt een tijdelijk wachtwoord en kiest bij
-de eerste login een eigen wachtwoord. Daarna logt hij in via de gewone SSO-flow.
+Gebruikers staan in Keycloak; FinKennis bewaart zelf alleen hun sub (en naam, voor wie een
+kennisbank deelt) als eigenaar of lid van kennisbanken en gesprekken. Een nieuwe gebruiker
+krijgt een tijdelijk wachtwoord en kiest bij de eerste login een eigen wachtwoord. Daarna
+logt hij in via de gewone SSO-flow.
 """
 
 import secrets
@@ -10,12 +11,12 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.api.deps import Session
 from app.auth import BEHEERDER, Beheerder, CurrentUser, User, require_beheerder
 from app.keycloak import KeycloakAdmin
-from app.models import Document, Kennisbank
+from app.models import Document, Kennisbank, KennisbankLid
 from app.schemas import GebruikerIn, GebruikerOut, GebruikerPatch, MijOut, TijdelijkWachtwoord
 from app.storage import verwijder_bestanden
 
@@ -191,5 +192,8 @@ async def verwijder(gebruiker_id: str, user: Beheerder, kc: Keycloak, session: S
     ).all()
     for kb in await session.scalars(select(Kennisbank).where(Kennisbank.owner_sub == gebruiker_id)):
         await session.delete(kb)
+    # Uit kennisbanken van anderen verdwijnt alleen het lidmaatschap; de gesprekken die de
+    # gebruiker daar begon, horen bij die kennisbank en blijven staan.
+    await session.execute(delete(KennisbankLid).where(KennisbankLid.sub == gebruiker_id))
     await session.commit()
     verwijder_bestanden(paden)

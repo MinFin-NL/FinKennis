@@ -1,56 +1,100 @@
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import func, select
 
-from app.api.deps import EigenKennisbank, Session
-from app.auth import CurrentUser
-from app.models import Document, DocumentStatus, Kennisbank
-from app.schemas import InzichtenStatus, KennisbankIn, KennisbankOut, KennisbankPatch
+from app.api.deps import (
+    EigenKennisbank,
+    Session,
+    ToegankelijkeKennisbank,
+    is_lid,
+    weergavenaam,
+)
+from app.auth import CurrentUser, User
+from app.models import Document, DocumentStatus, Kennisbank, KennisbankLid
+from app.schemas import (
+    InzichtenStatus,
+    KennisbankIn,
+    KennisbankOut,
+    KennisbankPatch,
+    LidIn,
+    LidOut,
+)
 from app.storage import verwijder_bestanden
 
 router = APIRouter(prefix="/kennisbanken", tags=["Kennisbanken"])
 
 
-async def _aantal_documenten(session: Session, kb: Kennisbank) -> int:
-    return await session.scalar(
-        select(func.count()).select_from(Document).where(Document.kennisbank_id == kb.id)
+def _aantal_documenten():
+    return (
+        select(func.count())
+        .select_from(Document)
+        .where(Document.kennisbank_id == Kennisbank.id)
+        .scalar_subquery()
     )
 
 
-def _out(kb: Kennisbank, aantal: int) -> KennisbankOut:
-    return KennisbankOut.model_validate(kb).model_copy(update={"aantal_documenten": aantal})
+def _aantal_leden():
+    return (
+        select(func.count())
+        .select_from(KennisbankLid)
+        .where(KennisbankLid.kennisbank_id == Kennisbank.id)
+        .scalar_subquery()
+    )
+
+
+async def _lees_out(session: Session, kb: Kennisbank, user: User) -> KennisbankOut:
+    documenten, leden = (
+        await session.execute(
+            select(_aantal_documenten(), _aantal_leden()).where(Kennisbank.id == kb.id)
+        )
+    ).one()
+    return _out(kb, user, documenten, leden)
+
+
+def _out(kb: Kennisbank, user: User, documenten: int, leden: int) -> KennisbankOut:
+    return KennisbankOut.model_validate(kb).model_copy(
+        update={
+            "aantal_documenten": documenten,
+            "aantal_leden": leden,
+            "eigen": kb.owner_sub == user.sub,
+        }
+    )
 
 
 @router.get("", response_model=list[KennisbankOut])
 async def lijst(user: CurrentUser, session: Session):
+    """De eigen kennisbanken en die met de gebruiker gedeeld zijn."""
     rows = (
         await session.execute(
-            select(Kennisbank, func.count(Document.id))
-            .outerjoin(Document, Document.kennisbank_id == Kennisbank.id)
-            .where(Kennisbank.owner_sub == user.sub)
-            .group_by(Kennisbank.id)
+            select(Kennisbank, _aantal_documenten(), _aantal_leden())
+            .where(is_lid(user.sub))
             .order_by(Kennisbank.created_at.desc())
         )
     ).all()
-    return [_out(kb, n) for kb, n in rows]
+    return [_out(kb, user, d, n) for kb, d, n in rows]
 
 
 @router.post("", response_model=KennisbankOut, status_code=status.HTTP_201_CREATED)
 async def maak(body: KennisbankIn, user: CurrentUser, session: Session, response: Response):
-    kb = Kennisbank(owner_sub=user.sub, naam=body.naam, omschrijving=body.omschrijving)
+    kb = Kennisbank(
+        owner_sub=user.sub,
+        owner_naam=weergavenaam(user),
+        naam=body.naam,
+        omschrijving=body.omschrijving,
+    )
     session.add(kb)
     await session.commit()
     await session.refresh(kb)
     response.headers["Location"] = f"/api/v1/kennisbanken/{kb.id}"
-    return _out(kb, 0)
+    return _out(kb, user, 0, 0)
 
 
 @router.get("/{kennisbank_id}", response_model=KennisbankOut)
-async def lees(kb: EigenKennisbank, session: Session):
-    return _out(kb, await _aantal_documenten(session, kb))
+async def lees(kb: ToegankelijkeKennisbank, user: CurrentUser, session: Session):
+    return await _lees_out(session, kb, user)
 
 
 @router.get("/{kennisbank_id}/inzichtenstatus", response_model=InzichtenStatus)
-async def inzichtenstatus(kb: EigenKennisbank, session: Session):
+async def inzichtenstatus(kb: ToegankelijkeKennisbank, session: Session):
     """Hoe ver de inzichten van deze kennisbank zijn, zodat de chat kan zeggen of de modus
     Inzichten al iets oplevert."""
     docs = (
@@ -75,13 +119,13 @@ async def inzichtenstatus(kb: EigenKennisbank, session: Session):
 
 
 @router.patch("/{kennisbank_id}", response_model=KennisbankOut)
-async def wijzig(body: KennisbankPatch, kb: EigenKennisbank, session: Session):
+async def wijzig(body: KennisbankPatch, kb: EigenKennisbank, user: CurrentUser, session: Session):
     for veld, waarde in body.model_dump(exclude_unset=True).items():
         if waarde is not None:
             setattr(kb, veld, waarde)
     await session.commit()
     await session.refresh(kb)
-    return _out(kb, await _aantal_documenten(session, kb))
+    return await _lees_out(session, kb, user)
 
 
 @router.delete("/{kennisbank_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -92,3 +136,78 @@ async def verwijder(kb: EigenKennisbank, session: Session):
     await session.delete(kb)
     await session.commit()
     verwijder_bestanden(paden)
+
+
+# --- Delen ---------------------------------------------------------------------------------
+
+
+@router.get("/{kennisbank_id}/leden", response_model=list[LidOut], tags=["Delen"])
+async def leden(kb: ToegankelijkeKennisbank, user: CurrentUser, session: Session):
+    """Wie de kennisbank ziet: de eigenaar eerst, dan de leden. Leden zien dit ook, zodat ze
+    weten met wie ze documenten en gesprekken delen."""
+    eigenaar = LidOut(
+        sub=kb.owner_sub,
+        email=None,
+        naam=kb.owner_naam,
+        eigenaar=True,
+        zelf=kb.owner_sub == user.sub,
+    )
+    rijen = (
+        await session.scalars(
+            select(KennisbankLid)
+            .where(KennisbankLid.kennisbank_id == kb.id)
+            .order_by(KennisbankLid.created_at)
+        )
+    ).all()
+    return [
+        eigenaar,
+        *(LidOut.model_validate(r).model_copy(update={"zelf": r.sub == user.sub}) for r in rijen),
+    ]
+
+
+@router.post(
+    "/{kennisbank_id}/leden",
+    response_model=LidOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Delen"],
+)
+async def deel(
+    body: LidIn, kb: EigenKennisbank, user: CurrentUser, session: Session, request: Request
+):
+    """Deelt de kennisbank met een gebruiker van FinKennis, op e-mailadres. Die ziet daarna
+    alle documenten en alle gesprekken, voegt documenten toe en stelt vragen."""
+    kc = getattr(request.app.state, "keycloak", None)
+    if kc is None:
+        raise HTTPException(503, "Delen werkt alleen met AUTH_MODE=oidc.")
+    email = body.email.strip().lower()
+    gevonden = await kc.zoek_op_email(email)
+    if gevonden is None:
+        raise HTTPException(404, f"Er is geen gebruiker van FinKennis met het e-mailadres {email}.")
+    if gevonden["id"] == kb.owner_sub:
+        raise HTTPException(400, "Je bent zelf al eigenaar van deze kennisbank.")
+    if await session.get(KennisbankLid, (kb.id, gevonden["id"])):
+        raise HTTPException(409, f"De kennisbank is al gedeeld met {email}.")
+
+    naam = " ".join(filter(None, [gevonden.get("firstName"), gevonden.get("lastName")])) or None
+    lid = KennisbankLid(kennisbank_id=kb.id, sub=gevonden["id"], email=email, naam=naam)
+    session.add(lid)
+    # Leden zien 'Gedeeld door ...'; de naam van de eigenaar kan sinds het aanmaken veranderd zijn.
+    kb.owner_naam = weergavenaam(user) or kb.owner_naam
+    await session.commit()
+    await session.refresh(lid)
+    return LidOut.model_validate(lid)
+
+
+@router.delete(
+    "/{kennisbank_id}/leden/{sub}", status_code=status.HTTP_204_NO_CONTENT, tags=["Delen"]
+)
+async def verwijder_lid(sub: str, kb: ToegankelijkeKennisbank, user: CurrentUser, session: Session):
+    """De eigenaar haalt een lid weg; een lid kan zichzelf weghalen (de kennisbank verlaten).
+    De gesprekken die het lid begon, blijven in de kennisbank staan."""
+    if kb.owner_sub != user.sub and sub != user.sub:
+        raise HTTPException(403, "Alleen de eigenaar van de kennisbank mag dit.")
+    lid = await session.get(KennisbankLid, (kb.id, sub))
+    if lid is None:
+        raise HTTPException(404, "Lid niet gevonden.")
+    await session.delete(lid)
+    await session.commit()

@@ -27,6 +27,21 @@ class KennisbankOut(Schema):
     omschrijving: str
     created_at: datetime
     aantal_documenten: int = 0
+    eigen: bool = Field(default=True, description="De gebruiker is de eigenaar")
+    owner_naam: str | None = Field(default=None, description="Naam van de eigenaar")
+    aantal_leden: int = Field(default=0, description="Met hoeveel gebruikers hij gedeeld is")
+
+
+class LidIn(Schema):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=254)
+
+
+class LidOut(Schema):
+    sub: str
+    email: str | None
+    naam: str | None
+    eigenaar: bool = False
+    zelf: bool = False
 
 
 class DocumentOut(Schema):
@@ -61,6 +76,7 @@ class BerichtIn(Schema):
 class BerichtOut(Schema):
     id: uuid.UUID
     rol: str
+    auteur_naam: str | None
     modus: str
     inhoud: str
     bronnen: list[dict]
@@ -72,6 +88,8 @@ class GesprekOut(Schema):
     kennisbank_id: uuid.UUID
     titel: str
     created_at: datetime
+    owner_naam: str | None = Field(default=None, description="Wie het gesprek begon")
+    eigen: bool = Field(default=True, description="De gebruiker begon het gesprek")
 
 
 class GesprekDetail(GesprekOut):
