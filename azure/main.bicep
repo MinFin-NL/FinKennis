@@ -478,8 +478,10 @@ resource frontend 'Microsoft.App/containerApps@2024-03-01' = {
           ]
         }
       ]
-      // Twee replica's: hapert of herstart er één, dan neemt de ander het over.
-      scale: { minReplicas: 2, maxReplicas: 3 }
+      // Klein intern gebruik (30 dagen tot 22-12-2026: ~200 verzoeken per dag, piek 0,014
+      // core en 117 MB): schaalt naar nul, met een koude start na ~5 minuten stilte. Eén
+      // replica, dus geen reserve als hij hapert of herstart.
+      scale: { minReplicas: 0, maxReplicas: 1 }
     }
   }
 }
