@@ -4,8 +4,8 @@
 # Zelfde opzet als de invulhulp (self-hosted pool, variable groups, AzureCLI@2)
 # en draait in dezelfde resource group en hetzelfde Container Apps-environment.
 # Het uitrollen gaat zoals bij de centrale Keycloak (innovatieteam-infra): Bicep
-# (azure/main.bicep) beschrijft de container apps, de Postgres-container en de
-# uploadopslag, en is idempotent.
+# (azure/main.bicep) beschrijft de container apps en de Postgres-container,
+# azure/storage.bicep de opslag. Beide zijn idempotent.
 #
 #   Build   docker build + push van backend en frontend naar de ACR van de RG
 #   Deploy  az deployment group create (alleen main)
@@ -65,6 +65,13 @@ variables:
     value: finkennis
   - name: STORAGE_ACCOUNT
     value: stfinkennisinnod
+  # Mounts op het environment, met de identity uit azure/storage.bicep (preview,
+  # 12-2026). Terug naar de accountsleutel: haal '-mi' van beide namen af en rol
+  # uit. Dat kan zolang allowSharedKeyAccess in storage.bicep op true staat.
+  - name: UPLOADS_MOUNT
+    value: finkennis-uploads-mi
+  - name: BACKUP_MOUNT
+    value: finkennis-pgbackup-mi
   - name: BACKEND_IMAGE
     value: finkennis-backend
   - name: FRONTEND_IMAGE
@@ -148,6 +155,160 @@ stages:
       - job: Deploy
         displayName: az deployment group create
         steps:
+          # Doet na de eerste keer niets meer dan storage.bicep. Bij de overstap naar
+          # andere mounts: snapshot, mounts registreren en controleren, inclusief een
+          # proefherstel van de database. Gaat er iets mis, dan stopt de pipeline hier
+          # en is er aan de apps nog niets veranderd.
+          - task: AzureCLI@2
+            displayName: Opslag uitrollen en mounts controleren
+            timeoutInMinutes: 90
+            env:
+              # Eigen map: de az-extensies van de gedeelde agent blijven zoals ze zijn.
+              AZURE_EXTENSION_DIR: $(Agent.TempDirectory)/azext
+              FINKENNIS_PG_PASSWORD: $(FINKENNIS_PG_PASSWORD)
+            inputs:
+              azureSubscription: $(AZURE_SERVICE_CONNECTION)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                FILES_IDENTITY_ID=$(az deployment group create -g "$RESOURCE_GROUP" -n "$DEPLOYMENT_NAME-storage" \
+                  -f azure/storage.bicep \
+                  -p environmentName="$ENVIRONMENT_NAME" storageAccountName="$STORAGE_ACCOUNT" \
+                  --query properties.outputs.filesIdentityId.value -o tsv)
+
+                POSTGRES_APP="ca-finkennis-postgres-$ENVIRONMENT_NAME"
+                BACKEND_APP="ca-finkennis-backend-$ENVIRONMENT_NAME"
+                APPS=$(az containerapp list -g "$RESOURCE_GROUP" --query "[].name" -o tsv)
+                mount_van() {  # $1 = app, $2 = volume; leeg als de app nog niet bestaat
+                  grep -qx "$1" <<<"$APPS" || return 0
+                  az containerapp show -n "$1" -g "$RESOURCE_GROUP" \
+                    --query "properties.template.volumes[?name=='$2'].storageName | [0]" -o tsv
+                }
+                PG_NU=$(mount_van "$POSTGRES_APP" backup)
+                UPLOADS_NU=$(mount_van "$BACKEND_APP" uploads)
+                if [[ "$PG_NU" == "$BACKUP_MOUNT" && "$UPLOADS_NU" == "$UPLOADS_MOUNT" ]]; then
+                  echo "De apps gebruiken deze mounts al."; exit 0
+                fi
+                if [[ "$BACKUP_MOUNT" != *-mi && "$UPLOADS_MOUNT" != *-mi ]]; then
+                  echo "Terug naar de mounts met de accountsleutel; die staan nog op het environment."; exit 0
+                fi
+
+                if [[ -n "$PG_NU" ]]; then
+                  echo "── Snapshots"
+                  for share in finkennis-uploads finkennis-pgbackup; do
+                    az storage share-rm snapshot --storage-account "$STORAGE_ACCOUNT" -g "$RESOURCE_GROUP" \
+                      -n "$share" --query "{share:name, snapshot:snapshotTime}" -o json
+                  done
+                fi
+
+                echo "── Identity op het environment, en de mounts"
+                # --azure-file-identity zit alleen in de extensie. Vastgezet op de versie
+                # waarmee dit bij de invulhulp is getest.
+                az extension add --name containerapp --version 1.3.0b6 --allow-preview true --only-show-errors
+                # Stuurt alleen de identity mee; andere instellingen en identities blijven staan.
+                az containerapp env identity assign -n "$CONTAINER_APP_ENV" -g "$RESOURCE_GROUP" \
+                  --user-assigned "$FILES_IDENTITY_ID" -o none
+                for i in $(seq 1 60); do
+                  STATE=$(az containerapp env show -n "$CONTAINER_APP_ENV" -g "$RESOURCE_GROUP" --query properties.provisioningState -o tsv)
+                  [[ "$STATE" == Succeeded ]] && break
+                  [[ "$i" -lt 60 ]] || { echo "##[error]Environment staat nog op '$STATE'"; exit 1; }
+                  sleep 10
+                done
+                registreer() {  # $1 = mount, $2 = share
+                  az containerapp env storage set -n "$CONTAINER_APP_ENV" -g "$RESOURCE_GROUP" \
+                    --storage-name "$1" --storage-type AzureFile --access-mode ReadWrite \
+                    --azure-file-account-name "$STORAGE_ACCOUNT" --azure-file-share-name "$2" \
+                    --azure-file-identity "$FILES_IDENTITY_ID" -o none
+                }
+                registreer "$UPLOADS_MOUNT" finkennis-uploads
+                registreer "$BACKUP_MOUNT" finkennis-pgbackup
+                if [[ -z "$PG_NU" ]]; then
+                  echo "Eerste uitrol: nog niets om te controleren."; exit 0
+                fi
+
+                run_job() {  # start een job en wacht op het resultaat
+                  local exe status=""
+                  exe=$(az containerapp job start -n "$1" -g "$RESOURCE_GROUP" --query name -o tsv) || return 1
+                  echo "Job $1 gestart: $exe"
+                  for _ in $(seq 1 130); do
+                    status=$(az containerapp job execution show -n "$1" -g "$RESOURCE_GROUP" \
+                      --job-execution-name "$exe" --query properties.status -o tsv 2>/dev/null || true)
+                    case "$status" in Succeeded) return 0 ;; Failed|Stopped|Degraded) return 1 ;; esac
+                    sleep 10
+                  done
+                  return 1
+                }
+
+                echo "── Verse dump, zodat het proefherstel met de database te vergelijken is"
+                run_job "job-finkennis-pgdump-$ENVIRONMENT_NAME" || { echo "##[error]Dump mislukt"; exit 1; }
+
+                echo "── Controle van de mounts, met proefherstel (azure/mount-check.sh)"
+                TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+                CHECK_JOB="job-finkennis-mountcheck-$ENVIRONMENT_NAME"
+                ENV_ID=$(az containerapp env show -n "$CONTAINER_APP_ENV" -g "$RESOURCE_GROUP" --query id -o tsv)
+                ENV_LOCATION=$(az containerapp env show -n "$CONTAINER_APP_ENV" -g "$RESOURCE_GROUP" --query location -o tsv)
+                POSTGRES_IMAGE=$(az containerapp show -n "$POSTGRES_APP" -g "$RESOURCE_GROUP" --query "properties.template.containers[0].image" -o tsv)
+                export ENV_ID ENV_LOCATION POSTGRES_IMAGE POSTGRES_APP PG_NU UPLOADS_NU
+                python3 - > "$TMP/job.yaml" <<'PY'
+                import json, os
+                e = os.environ
+                def lees(pad):
+                    return open(pad, encoding="utf-8").read()
+                mounts = {   # volume: (mount op het environment, pad)
+                    "oud-uploads": (e["UPLOADS_NU"], "/oud/uploads"),
+                    "oud-pgbackup": (e["PG_NU"], "/oud/pgbackup"),
+                    "nieuw-uploads": (e["UPLOADS_MOUNT"], "/nieuw/uploads"),
+                    "nieuw-pgbackup": (e["BACKUP_MOUNT"], "/nieuw/pgbackup"),
+                }
+                job = {   # JSON is geldige YAML
+                    "location": e["ENV_LOCATION"],
+                    "properties": {
+                        "environmentId": e["ENV_ID"],
+                        "configuration": {
+                            "triggerType": "Manual",
+                            "replicaTimeout": 1200,
+                            "replicaRetryLimit": 0,
+                            "manualTriggerConfig": {"parallelism": 1, "replicaCompletionCount": 1},
+                            "secrets": [{"name": "db-pw", "value": e["FINKENNIS_PG_PASSWORD"]}],
+                        },
+                        "template": {
+                            "containers": [{
+                                "name": "main",
+                                "image": e["POSTGRES_IMAGE"],
+                                "command": ["bash", "-c", lees("azure/mount-check.sh")],
+                                "resources": {"cpu": 0.5, "memory": "1Gi"},   # als de echte Postgres
+                                "env": [
+                                    {"name": "PG_RESTORE_SCRIPT", "value": lees("azure/pg-restore.sh")},
+                                    {"name": "LIVE_HOST", "value": e["POSTGRES_APP"]},
+                                    {"name": "LIVE_PORT", "value": "5433"},
+                                    {"name": "LIVE_USER", "value": "finkennis"},
+                                    {"name": "LIVE_DB", "value": "finkennis"},
+                                    {"name": "LIVE_PASSWORD", "secretRef": "db-pw"},
+                                ],
+                                "volumeMounts": [{"volumeName": v, "mountPath": pad} for v, (_, pad) in mounts.items()],
+                            }],
+                            "volumes": [{"name": v, "storageType": "AzureFile", "storageName": m} for v, (m, _) in mounts.items()],
+                        },
+                    },
+                }
+                print(json.dumps(job))
+                PY
+                if az containerapp job show -n "$CHECK_JOB" -g "$RESOURCE_GROUP" -o none 2>/dev/null; then
+                  az containerapp job delete -n "$CHECK_JOB" -g "$RESOURCE_GROUP" --yes -o none
+                fi
+                az containerapp job create -n "$CHECK_JOB" -g "$RESOURCE_GROUP" --yaml "$TMP/job.yaml" -o none
+                echo "120 s wachten tot de nieuwe rol overal bekend is"; sleep 120
+                for i in 1 2 3; do
+                  run_job "$CHECK_JOB" && break
+                  # De job blijft staan, zodat de logs te lezen zijn.
+                  [[ "$i" -lt 3 ]] || { echo "##[error]Controle mislukt; aan de apps is niets veranderd. Logs: portal > $CHECK_JOB > Execution history"; exit 1; }
+                  sleep 60
+                done
+                az containerapp job delete -n "$CHECK_JOB" -g "$RESOURCE_GROUP" --yes -o none \
+                  || echo "##[warning]$CHECK_JOB kon niet worden verwijderd"
+                echo "Controle geslaagd; de volgende stap zet de apps over."
+
           - task: AzureCLI@2
             displayName: Infra en apps uitrollen
             env:
@@ -157,7 +318,8 @@ stages:
               CONTAINER_APP_ENV: $(CONTAINER_APP_ENV)
               KEYCLOAK_APP: $(KEYCLOAK_APP)
               KEYCLOAK_REALM: $(KEYCLOAK_REALM)
-              STORAGE_ACCOUNT: $(STORAGE_ACCOUNT)
+              UPLOADS_MOUNT: $(UPLOADS_MOUNT)
+              BACKUP_MOUNT: $(BACKUP_MOUNT)
               BACKEND_IMAGE: $(BACKEND_IMAGE)
               FRONTEND_IMAGE: $(FRONTEND_IMAGE)
               DEPLOYMENT_NAME: $(DEPLOYMENT_NAME)
@@ -275,7 +437,8 @@ stages:
                   -p environmentName="$ENVIRONMENT_NAME" \
                      caeName="$CONTAINER_APP_ENV" \
                      acrName="$ACR_NAME" \
-                     storageAccountName="$STORAGE_ACCOUNT" \
+                     uploadsMountName="$UPLOADS_MOUNT" \
+                     backupMountName="$BACKUP_MOUNT" \
                      backendImage="$ACR_LOGIN_SERVER/$BACKEND_IMAGE:$IMAGE_TAG" \
                      frontendImage="$ACR_LOGIN_SERVER/$FRONTEND_IMAGE:$IMAGE_TAG" \
                      postgresRevisionSuffix="$PG_SUFFIX" \

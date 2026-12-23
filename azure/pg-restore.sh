@@ -11,6 +11,11 @@
 
 pg_restore_latest() {
   local dir="${PG_BACKUP_DIR:-/backup}" newest
+  # Een share die niet te lezen is, lijkt anders op een share zonder dumps.
+  if ! ls "$dir" >/dev/null; then
+    echo "[pg-restore] $dir is niet leesbaar voor $(id -un); niet leeg beginnen"
+    return 1
+  fi
   newest=$(find "$dir" -maxdepth 1 -name '*.dump' 2>/dev/null | sort | tail -n 1 || true)
   if [[ -z "$newest" ]]; then
     echo "[pg-restore] geen dump in $dir; de database begint leeg"

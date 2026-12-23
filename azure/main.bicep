@@ -4,12 +4,14 @@
 //
 // Maakt aan:
 //   - user-assigned managed identity (pullt de images uit de bestaande ACR)
-//   - storage account + Azure Files-shares voor de uploads en de databasebackups
 //   - ca-finkennis-postgres-*  pgvector als container, interne TCP-ingress
 //   - job-finkennis-pgbackup-* pg_dump naar Azure Files, elke nacht
 //   - job-finkennis-pgdump-*   dezelfde dump op afroep (de pipeline, vóór elke deploy)
 //   - ca-finkennis-backend-*   FastAPI, interne ingress :8000
 //   - ca-finkennis-frontend-*  nginx + SPA, publieke ingress :80, IP-allowlist
+//
+// De shares voor uploads en backups staan in storage.bicep; de pipeline registreert ze
+// als mount op het environment, met een managed identity in plaats van de sleutel.
 //
 // Postgres als container, niet als Flexible Server: de CCoE-policy 'SSC Allowed
 // Resource Types' verbiedt Microsoft.DBforPostgreSQL/flexibleServers (zie
@@ -46,8 +48,11 @@ param caeName string
 @description('Bestaande ACR (zonder .azurecr.io) met de FinKennis-images.')
 param acrName string
 
-@description('Storage account voor de uploads. Globaal uniek, 3-24 kleine letters en cijfers.')
-param storageAccountName string
+@description('Mount op het environment met de uploads (zie azure-pipelines.yml).')
+param uploadsMountName string
+
+@description('Mount op het environment met de databasebackups. Een andere waarde geeft een nieuwe Postgres-replica, die de nieuwste dump terugzet.')
+param backupMountName string
 
 param backendImage string
 param frontendImage string
@@ -67,9 +72,6 @@ param backupCron string = '0 2,12 * * *'
 @description('''Zoveel dumps blijven op de share staan (nieuwste eerst), ook die van de deploys.
 Twee per dag plus de deploys: ruim twee weken terug. Een dump is ~10 MB, de share 64 GB.''')
 param backupKeep int = 40
-
-@description('Dagen dat een verwijderde share in de prullenbak van het storage account blijft.')
-param shareSoftDeleteDays int = 14
 
 @description('Basis-URL van de centrale Keycloak, bijvoorbeeld https://ca-keycloak-inno-d.<domein>.')
 param keycloakUrl string
@@ -112,8 +114,6 @@ var postgresDb = 'finkennis'
 // De Postgres van Keycloak gebruikt 5432 al. TCP-poorten zijn uniek binnen het
 // environment, dus deze krijgt 5433.
 var postgresPort = 5433
-var uploadsShareName = 'finkennis-uploads'
-var backupShareName = 'finkennis-pgbackup'
 
 resource cae 'Microsoft.App/managedEnvironments@2024-03-01' existing = {
   name: caeName
@@ -141,71 +141,6 @@ resource acrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalId: uami.properties.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d') // AcrPull
-  }
-}
-
-// ─── Uploads op Azure Files ────────────────────────────────────────────────
-
-resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
-  name: storageAccountName
-  location: location
-  sku: { name: 'Standard_LRS' }
-  kind: 'StorageV2'
-  properties: {
-    minimumTlsVersion: 'TLS1_2'
-    supportsHttpsTrafficOnly: true
-    // Container Apps mount de share met de accountsleutel.
-    allowSharedKeyAccess: true
-  }
-}
-
-resource fileService 'Microsoft.Storage/storageAccounts/fileServices@2023-05-01' = {
-  parent: storage
-  name: 'default'
-  properties: {
-    // Een per ongeluk verwijderde share (uploads of backups) is zo nog terug te halen.
-    shareDeleteRetentionPolicy: { enabled: true, days: shareSoftDeleteDays }
-  }
-}
-
-resource uploadsShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-05-01' = {
-  parent: fileService
-  name: uploadsShareName
-  properties: { shareQuota: 32 }
-}
-
-// Registreren op het environment maakt de share koppelbaar als AzureFile-volume.
-resource caeStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' = {
-  parent: cae
-  name: uploadsShareName
-  properties: {
-    azureFile: {
-      accountName: storage.name
-      accountKey: storage.listKeys().keys[0].value
-      shareName: uploadsShare.name
-      accessMode: 'ReadWrite'
-    }
-  }
-}
-
-// ─── Databasebackups op Azure Files ────────────────────────────────────────
-
-resource backupShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-05-01' = {
-  parent: fileService
-  name: backupShareName
-  properties: { shareQuota: 64 }
-}
-
-resource caeBackupStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' = {
-  parent: cae
-  name: backupShareName
-  properties: {
-    azureFile: {
-      accountName: storage.name
-      accountKey: storage.listKeys().keys[0].value
-      shareName: backupShare.name
-      accessMode: 'ReadWrite'
-    }
   }
 }
 
@@ -264,7 +199,7 @@ resource postgres 'Microsoft.App/containerApps@2024-03-01' = {
       ]
       volumes: [
         { name: 'pgdata', storageType: 'EmptyDir' }
-        { name: 'backup', storageType: 'AzureFile', storageName: caeBackupStorage.name }
+        { name: 'backup', storageType: 'AzureFile', storageName: backupMountName }
       ]
       // Precies één replica: een tweede krijgt een eigen, lege schijf.
       scale: { minReplicas: 1, maxReplicas: 1 }
@@ -317,7 +252,7 @@ resource pgBackupJobs 'Microsoft.App/jobs@2024-03-01' = [for job in backupJobs: 
         }
       ]
       volumes: [
-        { name: 'backup', storageType: 'AzureFile', storageName: caeBackupStorage.name }
+        { name: 'backup', storageType: 'AzureFile', storageName: backupMountName }
       ]
     }
   }
@@ -422,7 +357,7 @@ resource backend 'Microsoft.App/containerApps@2024-03-01' = {
         }
       ]
       volumes: [
-        { name: 'uploads', storageType: 'AzureFile', storageName: caeStorage.name }
+        { name: 'uploads', storageType: 'AzureFile', storageName: uploadsMountName }
       ]
       scale: { minReplicas: 1, maxReplicas: 1 }
     }
