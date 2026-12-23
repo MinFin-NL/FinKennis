@@ -61,7 +61,7 @@ overdracht() { # $1 schrijft, $2 leest, vervangt en verwijdert
 }
 
 opruimen() {
-  for m in oud nieuw; do for s in uploads pgbackup; do rm -rf "${ROOT:?}/$m/$s/$TEST" 2>/dev/null || true; done; done
+  for m in oud nieuw; do for s in uploads pgbackup; do rm -rf "$ROOT/$m/$s/${TEST:?}" 2>/dev/null || true; done; done
 }
 
 bestanden() {
