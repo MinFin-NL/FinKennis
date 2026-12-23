@@ -16,9 +16,9 @@ param environmentName string
 @description('Storage account. Globaal uniek, 3-24 kleine letters en cijfers.')
 param storageAccountName string
 
-@description('''Toegang met de accountsleutel. Staat nog aan om terug te kunnen naar de oude
-mounts; de apps zelf gebruiken filesIdentity. Zet op false als de overstap goed draait.''')
-param allowSharedKeyAccess bool = true
+@description('''Toegang met de accountsleutel. Uit: de apps mounten de shares met filesIdentity. De oude
+mounts (zonder '-mi') werken alleen als dit op true staat.''')
+param allowSharedKeyAccess bool = false
 
 @description('Dagen dat een verwijderde share in de prullenbak van het storage account blijft.')
 param shareSoftDeleteDays int = 14

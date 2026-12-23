@@ -225,7 +225,7 @@ ontwikkeling. Gebruik in productie een eigen realm, zonder testgebruikers.
 [`azure-pipelines.yml`](azure-pipelines.yml) rolt FinKennis uit naar de innovatie-omgeving
 (`inno-d`), naast de invulhulp: dezelfde resource group (`rg-invulhulp-inno-d`), hetzelfde
 Container Apps-environment en dezelfde container registry. De Azure-resources staan in
-[`azure/main.bicep`](azure/main.bicep).
+[`azure/main.bicep`](azure/main.bicep), de opslag in [`azure/storage.bicep`](azure/storage.bicep).
 
 ```
 cae-invulhulp-inno-d
