@@ -414,9 +414,9 @@ resource frontend 'Microsoft.App/containerApps@2024-03-01' = {
         }
       ]
       // Klein intern gebruik (30 dagen tot 22-12-2026: ~200 verzoeken per dag, piek 0,014
-      // core en 117 MB): schaalt naar nul, met een koude start na ~5 minuten stilte. Eén
-      // replica, dus geen reserve als hij hapert of herstart.
-      scale: { minReplicas: 0, maxReplicas: 1 }
+      // core en 117 MB): één replica is genoeg. Die blijft altijd aan, zodat er geen koude
+      // start is na stilte; er is geen reserve als hij hapert of herstart.
+      scale: { minReplicas: 1, maxReplicas: 1 }
     }
   }
 }
