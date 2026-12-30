@@ -28,6 +28,13 @@ class ParseError(RuntimeError):
     pass
 
 
+def _oorzaak(e: BaseException) -> str:
+    """De onderste fout. docling verpakt die in 'Pipeline … failed', en dat zegt niets."""
+    while e.__cause__ is not None:
+        e = e.__cause__
+    return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+
+
 @lru_cache
 def _converter() -> DocumentConverter:
     pdf = PdfPipelineOptions()
@@ -52,5 +59,8 @@ def parse(path: Path, bestandsnaam: str) -> DoclingDocument:
     try:
         result = _converter().convert(path, raises_on_error=True)
     except Exception as e:  # docling gooit verschillende fouttypen
-        raise ParseError(f"Het document kon niet worden gelezen: {e}") from e
+        raise ParseError(
+            "Het document kon niet worden gelezen. Open het bestand, sla het opnieuw op en "
+            f"upload het nog eens. Technische oorzaak: {_oorzaak(e)}"
+        ) from e
     return result.document

@@ -16,7 +16,10 @@ dependencies = [
     "httpx>=0.28",
     "python-multipart>=0.0.18",
     "pyjwt[crypto]>=2.10",
-    "docling>=2.15",
+    # 2.144 liep vast op XML-commentaar in een .docx of sloeg er tekst door over; 2.159.2 niet.
+    "docling>=2.159.2",
+    # Voor .odt; zit niet in de standaardset van docling.
+    "docling-slim[format-opendocument]>=2.159.2",
     "pydantic-ai-slim[openai]>=2.63.0",
     # Via docling; hier genoemd zodat [tool.uv.sources] de CPU-build kan kiezen.
     "torch",

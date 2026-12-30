@@ -75,6 +75,14 @@ project volgt [Semantic Versioning](https://semver.org/lang/nl/).
   verwijderen gaan ook de kennisbanken, documenten en gesprekken van die gebruiker weg. Loopt
   via de Keycloak Admin REST API met een service account (`finkennis-admin`).
 
+### Opgelost
+
+- Word-bestanden met verborgen XML-commentaar of een verwerkingsinstructie worden weer ingelezen.
+  docling liep daarop vast ("Pipeline SimplePipeline failed") of sloeg zonder melding de tekst in
+  een tabelcel over; docling gaat van 2.144.0 naar 2.159.2. Lukt inlezen niet, dan noemt de
+  foutmelding nu de onderliggende oorzaak en wat je kunt proberen.
+- ODT-bestanden worden nu echt ingelezen; het pakket dat docling daarvoor nodig heeft, ontbrak.
+
 ### Gewijzigd
 
 - Inzichten bij een vraag worden gekozen op gelijkenis met de vraag, met alleen een kleine

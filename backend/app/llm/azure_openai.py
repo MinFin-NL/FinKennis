@@ -11,7 +11,6 @@ from pydantic_ai.providers.azure import AzureProvider
 from app.config import Settings
 from app.llm import EmbedError
 
-
 # De SDK probeert een 429 of time-out standaard 2 keer opnieuw, met een korte pauze (en
 # Retry-After als Azure die meestuurt). Bij een rate limit is dat te weinig.
 MAX_RETRIES = 6
