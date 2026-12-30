@@ -169,6 +169,7 @@ function documentenGewijzigd(aantal: number) {
         v-else-if="tab === 'inventarisaties'"
         :kennisbank="kennisbank"
         :begin-vraag="teInventariseren"
+        :mijn-naam="mijnNaam"
       />
       <DocumentenTab v-else :kennisbank="kennisbank" @gewijzigd="documentenGewijzigd" />
     </nldd-simple-section>

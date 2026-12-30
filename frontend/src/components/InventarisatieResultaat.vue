@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { api, type InventarisatieDetail, type InventarisatieRij, type Kennisbank, type Vermelding } from '../api';
+import { api, type InventarisatieDetail, type InventarisatieRij, type Kennisbank, type RijBron, type Vermelding } from '../api';
 import { downloadCsv } from '../csv';
+import InventarisatieChat from './InventarisatieChat.vue';
 
-const props = defineProps<{ kennisbank: Kennisbank; id: string }>();
+const props = defineProps<{ kennisbank: Kennisbank; id: string; mijnNaam: string | null }>();
 const emit = defineEmits<{ terug: [] }>();
 
 const inv = ref<InventarisatieDetail | null>(null);
 const fout = ref<string | null>(null);
 const bezig = ref(false);
 const gekozen = ref<InventarisatieRij | null>(null);
+// De chat over de lijst staat in plaats van de tabel; die kan honderden rijen lang zijn.
+const chatOpen = ref(false);
 let timer: number | undefined;
 let weg = false;
 
@@ -23,6 +26,15 @@ async function laad() {
   }
   // Ook na een mislukte aanroep doorgaan: de inventarisatie loopt op de server gewoon verder.
   if (!weg && inv.value?.status === 'verwerken') timer = window.setTimeout(laad, 5000);
+}
+
+// Is de lijst na het antwoord opnieuw samengevoegd, dan kan het nummer een andere rij zijn.
+function toonRij(bron: RijBron) {
+  const rijen = inv.value?.rijen ?? [];
+  const opNummer = rijen[bron.nummer - 1];
+  const rij = opNummer?.waarden[0] === bron.naam ? opNummer : rijen.find((r) => r.waarden[0] === bron.naam);
+  if (rij) gekozen.value = rij;
+  else fout.value = `“${bron.naam}” staat niet meer in de lijst.`;
 }
 
 async function opnieuw() {
@@ -103,6 +115,12 @@ onUnmounted(() => {
     <nldd-container layout="wrap" gap="8">
       <nldd-button appearance="secondary" text="Alle inventarisaties" @click="emit('terug')"></nldd-button>
       <template v-if="inv?.status === 'gereed' && inv.rijen.length">
+        <nldd-button
+          appearance="primary"
+          :start-icon="chatOpen ? 'checklist' : 'message-rectangle-text'"
+          :text="chatOpen ? 'Terug naar de lijst' : 'Stel een vraag over deze lijst'"
+          @click="chatOpen = !chatOpen"
+        ></nldd-button>
         <nldd-button appearance="secondary" start-icon="download" text="Download lijst (CSV)" @click="downloadLijst"></nldd-button>
         <nldd-button appearance="secondary" start-icon="download" text="Download alle vermeldingen (CSV)" @click="downloadVermeldingen"></nldd-button>
       </template>
@@ -141,8 +159,17 @@ onUnmounted(() => {
         supporting-text="Het citaat staat niet letterlijk in het document. Controleer deze rijen zelf; ze zijn gemarkeerd in de lijst."
       ></nldd-banner>
 
+      <!-- v-show: heen en weer gaan naar de lijst breekt het gesprek niet af. -->
+      <InventarisatieChat
+        v-if="inv.status === 'gereed' && inv.rijen.length"
+        v-show="chatOpen"
+        :kennisbank="kennisbank"
+        :inventarisatie="inv"
+        :mijn-naam="mijnNaam"
+        @rij="toonRij"
+      />
       <nldd-table
-        v-if="inv.status === 'gereed'"
+        v-if="inv.status === 'gereed' && !(chatOpen && inv.rijen.length)"
         :accessible-label="inv.titel"
         :columns="kolombreedtes"
       >
@@ -184,7 +211,7 @@ onUnmounted(() => {
         ></nldd-inline-dialog>
       </nldd-table>
 
-      <nldd-container v-if="mislukt.length" gap="8">
+      <nldd-container v-if="mislukt.length && !(chatOpen && inv.status === 'gereed')" gap="8">
         <nldd-title size="5" heading-level="3" text="Niet gelezen documenten"></nldd-title>
         <nldd-list appearance="box-base" accessible-label="Niet gelezen documenten">
           <nldd-list-item v-for="d in mislukt" :key="d.id">

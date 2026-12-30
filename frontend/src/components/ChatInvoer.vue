@@ -6,7 +6,20 @@ import InzichtenVoortgang from './InzichtenVoortgang.vue';
 // De voorbeeldvragen en de voortgang staan bij een nieuw gesprek bovenaan in ChatTab, bij de
 // uitleg. Hier, in de sticky balk, alleen wat je tijdens een gesprek nodig hebt; hoe lager
 // deze balk, hoe meer van het gesprek zichtbaar blijft.
-const props = defineProps<{ bezig: boolean; vervolg: boolean; inzichten: InzichtenStatus | null }>();
+const props = withDefaults(
+  defineProps<{
+    bezig: boolean;
+    vervolg: boolean;
+    inzichten: InzichtenStatus | null;
+    placeholder?: string;
+    uitleg?: string;
+  }>(),
+  {
+    placeholder: 'Stel een vraag over de documenten…',
+    uitleg:
+      'De chat bekijkt niet alle documenten; daarvoor is een inventarisatie. Gemaakt door AI, kan fouten bevatten. Controleer de bronnen.',
+  },
+);
 const emit = defineEmits<{ verstuur: [vraag: string]; stop: [] }>();
 
 const vraag = ref('');
@@ -45,14 +58,14 @@ function toets(e: KeyboardEvent) {
         rows="2"
         maxlength="4000"
         :accessible-label="vervolg ? 'Praat verder of stel een nieuwe vraag' : 'Je vraag'"
-        :placeholder="vervolg ? 'Vraag verder…' : 'Stel een vraag over de documenten…'"
+        :placeholder="vervolg ? 'Vraag verder…' : placeholder"
         @input="vraag = waarde($event)"
         @keydown="toets"
       ></nldd-multi-line-text-field>
       <nldd-button v-if="bezig" appearance="secondary" text="Stop" @click="emit('stop')"></nldd-button>
       <nldd-button v-else appearance="primary" start-icon="paper-plane" text="Verstuur" @click="verstuur()"></nldd-button>
     </div>
-    <nldd-text size="sm" color="secondary">De chat bekijkt niet alle documenten; daarvoor is een inventarisatie. Gemaakt door AI, kan fouten bevatten. Controleer de bronnen.</nldd-text>
+    <nldd-text size="sm" color="secondary">{{ uitleg }}</nldd-text>
   </nldd-container>
 </template>
 

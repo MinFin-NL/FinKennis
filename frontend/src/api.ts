@@ -109,6 +109,31 @@ export interface GesprekDetail extends Gesprek {
   berichten: Bericht[];
 }
 
+/** Een rij van een inventarisatie waar een antwoord naar verwijst; nummer staat ook in de tabel. */
+export interface RijBron {
+  nummer: number;
+  naam: string;
+  bestandsnaam: string;
+  pagina: number | null;
+  fragment: string;
+  aantalDocumenten: number;
+  citaatGevonden: boolean;
+}
+
+export interface LijstDekking {
+  rijenTotaal: number;
+  rijenNietBekeken: number;
+  /** null als er niet gekozen is: de hele lijst ging mee, of de vraag was breed. */
+  rijenPassend: number | null;
+  rijenGetoond: number;
+}
+
+/** Een bericht in een gesprek over de lijst van een inventarisatie. */
+export interface LijstBericht extends Omit<Bericht, 'modus' | 'bronnen' | 'dekking'> {
+  bronnen: RijBron[];
+  dekking: LijstDekking | null;
+}
+
 /** Een volledige lijst uit alle documenten; op de achtergrond gemaakt. */
 export interface Inventarisatie {
   id: string;
@@ -250,9 +275,17 @@ export const api = {
   maakInzichtenOpnieuw: (kbId: string, docId: string) =>
     request<KbDocument>(`/kennisbanken/${kbId}/documenten/${docId}/inzichten`, { method: 'POST' }),
 
-  gesprekken: (kbId: string) => request<Gesprek[]>(`/kennisbanken/${kbId}/gesprekken`),
-  maakGesprek: (kbId: string) =>
-    request<Gesprek>(`/kennisbanken/${kbId}/gesprekken`, { method: 'POST', body: '{}' }),
+  /** Gesprekken over de documenten, of over de lijst van één inventarisatie. */
+  gesprekken: (kbId: string, inventarisatieId?: string) =>
+    request<Gesprek[]>(
+      `/kennisbanken/${kbId}/gesprekken${inventarisatieId ? `?inventarisatieId=${inventarisatieId}` : ''}`,
+    ),
+  maakGesprek: (kbId: string, inventarisatieId?: string) =>
+    request<Gesprek>(`/kennisbanken/${kbId}/gesprekken`, {
+      method: 'POST',
+      body: JSON.stringify({ inventarisatieId }),
+    }),
+  lijstGesprek: (id: string) => request<Gesprek & { berichten: LijstBericht[] }>(`/gesprekken/${id}`),
   gesprek: (id: string) => request<GesprekDetail>(`/gesprekken/${id}`),
   verwijderGesprek: (id: string) => request<void>(`/gesprekken/${id}`, { method: 'DELETE' }),
 
@@ -289,21 +322,21 @@ export interface Voortgang {
   totaal: number;
 }
 
-export interface StreamHandlers {
-  bronnen: (bronnen: Bron[]) => void;
-  dekking: (dekking: Dekking) => void;
+export interface StreamHandlers<B = Bron, D = Dekking> {
+  bronnen: (bronnen: B[]) => void;
+  dekking: (dekking: D) => void;
   token: (tekst: string) => void;
-  /** Bij een vraag over alle documenten: hoeveel documenten er al gelezen zijn. */
+  /** Bij een vraag over alle documenten: hoeveel documenten er al gelezen zijn; over een lijst: rijen. */
   voortgang?: (voortgang: Voortgang) => void;
   /** De vraag wil een volledige lijst; dat kan beter als inventarisatie, met deze tekst. */
   inventarisatie?: (vraag: string) => void;
 }
 
 /** Stelt een vraag en leest het antwoord als server-sent events uit de POST-response. */
-export async function stelVraag(
+export async function stelVraag<B = Bron, D = Dekking>(
   gesprekId: string,
   inhoud: string,
-  on: StreamHandlers,
+  on: StreamHandlers<B, D>,
   signal?: AbortSignal,
 ): Promise<void> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };

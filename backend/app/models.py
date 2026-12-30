@@ -200,6 +200,10 @@ class Gesprek(Base):
     owner_sub: Mapped[str] = mapped_column(String(255), index=True)
     owner_naam: Mapped[str | None] = mapped_column(String(255))
     titel: Mapped[str] = mapped_column(String(200))
+    # Gevuld als het gesprek over de lijst van een inventarisatie gaat, niet over de documenten.
+    inventarisatie_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventarisatie.id", ondelete="CASCADE"), index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     berichten: Mapped[list["Bericht"]] = relationship(

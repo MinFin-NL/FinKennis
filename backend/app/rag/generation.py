@@ -146,7 +146,7 @@ def zonder_bronverwijzingen(tekst: str) -> str:
     return _BRONVERWIJZING.sub("", tekst)
 
 
-def _gesprekstekst(geschiedenis: list[tuple[str, str]]) -> str:
+def gesprekstekst(geschiedenis: list[tuple[str, str]]) -> str:
     return "\n".join(
         f"{'Gebruiker' if rol == 'user' else 'Assistent'}: {zonder_bronverwijzingen(inhoud)}"
         for rol, inhoud in geschiedenis
@@ -178,7 +178,7 @@ async def plan_vraag(model: Model, vraag: str, geschiedenis: list[tuple[str, str
     Mislukt het plan, dan gewoon gericht zoeken met de vraag zelf: het antwoord mag er niet op
     stuklopen."""
     prompt = (
-        f"{_gesprekstekst(geschiedenis)}\nVervolgvraag: {vraag}"
+        f"{gesprekstekst(geschiedenis)}\nVervolgvraag: {vraag}"
         if geschiedenis
         else f"Vraag: {vraag}"
     )

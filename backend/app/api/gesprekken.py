@@ -4,7 +4,7 @@ import uuid
 from typing import Annotated
 
 import openai
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic_ai.exceptions import AgentRunError
 from pydantic_ai.models import Model
@@ -17,7 +17,14 @@ from app.auth import CurrentUser, User
 from app.config import Settings, get_settings
 from app.db import SessionLocal
 from app.llm import EmbedClient, EmbedError
-from app.models import Bericht, Document, Gesprek, Kennisbank
+from app.models import (
+    Bericht,
+    Document,
+    DocumentStatus,
+    Gesprek,
+    Inventarisatie,
+    Kennisbank,
+)
 from app.rag.alles import Lezer, verzamel
 from app.rag.dekking import BRONNUMMER, dekking_antwoord, maak_dekking
 from app.rag.embedding import embed_query
@@ -28,6 +35,8 @@ from app.rag.generation import (
     plan_vraag,
     vraag_met_context,
 )
+from app.rag.inventarisatie_chat import Lijstvraag, eerder_genoemd, laad_rijen
+from app.rag.inventarisatie_chat import antwoord_agent as lijst_agent
 from app.rag.retrieval import (
     Bron,
     aantal_documenten,
@@ -56,11 +65,23 @@ def _out(gesprek: Gesprek, user: User, schema=GesprekOut):
 
 
 @kb_router.get("", response_model=list[GesprekOut])
-async def lijst(kb: ToegankelijkeKennisbank, user: CurrentUser, session: Session):
-    """Alle gesprekken in de kennisbank. In een gedeelde kennisbank zijn dat ook de gesprekken
-    van de andere leden."""
+async def lijst(
+    kb: ToegankelijkeKennisbank,
+    user: CurrentUser,
+    session: Session,
+    inventarisatie_id: Annotated[uuid.UUID | None, Query(alias="inventarisatieId")] = None,
+):
+    """Alle gesprekken over de documenten in de kennisbank, of met `inventarisatieId` die over
+    die inventarisatie. In een gedeelde kennisbank zijn dat ook de gesprekken van de andere
+    leden."""
     gesprekken = await session.scalars(
-        select(Gesprek).where(Gesprek.kennisbank_id == kb.id).order_by(Gesprek.created_at.desc())
+        select(Gesprek)
+        .where(
+            Gesprek.kennisbank_id == kb.id,
+            # Zonder id wordt dit IS NULL: alleen gesprekken over de documenten.
+            Gesprek.inventarisatie_id == inventarisatie_id,
+        )
+        .order_by(Gesprek.created_at.desc())
     )
     return [_out(g, user) for g in gesprekken]
 
@@ -73,8 +94,13 @@ async def maak(
     session: Session,
     response: Response,
 ):
+    if body.inventarisatie_id:
+        inv = await session.get(Inventarisatie, body.inventarisatie_id)
+        if inv is None or inv.kennisbank_id != kb.id:
+            raise HTTPException(404, "Inventarisatie niet gevonden.")
     gesprek = Gesprek(
         kennisbank_id=kb.id,
+        inventarisatie_id=body.inventarisatie_id,
         owner_sub=user.sub,
         owner_naam=weergavenaam(user),
         titel=body.titel or NIEUW_GESPREK,
@@ -232,6 +258,78 @@ def _sse(event: str, data) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+# Een vraag of antwoord over de lijst van een inventarisatie; een bron is dan een rij.
+MODUS_INVENTARISATIE = "inventarisatie"
+
+
+async def _antwoord_over_lijst(
+    chatmodel: Model,
+    settings: Settings,
+    inventarisatie_id: uuid.UUID,
+    gesprek_id: uuid.UUID,
+    vraag: str,
+    eerdere: list[Bericht],
+):
+    """De events van een antwoord uit de rijen van een inventarisatie (app.rag.inventarisatie_chat).
+    `voortgang` telt hier rijen, en `dekking` ook."""
+    geschiedenis = [(b.rol, b.inhoud) for b in reversed(eerdere)]
+    vorige = next((b for b in eerdere if b.rol == "assistant"), None)
+    antwoord: list[str] = []
+    try:
+        async with SessionLocal() as s:
+            inv = await s.get(Inventarisatie, inventarisatie_id)
+            rijen = await laad_rijen(s, inventarisatie_id)
+        lijstvraag = Lijstvraag(
+            model=chatmodel,
+            titel=inv.titel,
+            zoekopdracht=inv.zoekopdracht,
+            kolommen=[k["naam"] for k in inv.kolommen],
+            rijen=rijen,
+            vraag=vraag,
+            geschiedenis=geschiedenis,
+            eerder=eerder_genoemd(vorige.bronnen, vorige.inhoud, rijen) if vorige else [],
+            max_tokens=settings.inventarisatie_chat_tokens,
+            deel_tokens=settings.inventarisatie_deel_tokens,
+            gelijktijdig=settings.inventarisatie_chat_gelijktijdig,
+        )
+        async for bekeken in lijstvraag.kies():
+            yield _sse("voortgang", {"gelezen": bekeken, "totaal": len(rijen)})
+        bronnen = [r.als_bron() for r in lijstvraag.getoond]
+        dekking = lijstvraag.dekking()
+        yield _sse("bronnen", bronnen)
+        yield _sse("dekking", dekking)
+        async with lijst_agent.run_stream(
+            lijstvraag.prompt(), message_history=als_berichten(geschiedenis), model=chatmodel
+        ) as resultaat:
+            async for token in resultaat.stream_text(delta=True, debounce_by=None):
+                antwoord.append(token)
+                yield _sse("token", token)
+    except AgentRunError as e:
+        log.warning("Fout van het taalmodel: %s", e)
+        yield _sse("fout", {"detail": _foutmelding(e)})
+        return
+    except Exception:
+        log.exception("Antwoord over een inventarisatie mislukt")
+        yield _sse("fout", {"detail": "Er ging iets mis bij het maken van het antwoord."})
+        return
+
+    inhoud = "".join(antwoord)
+    # Alleen de genoemde rijen bewaren: anders gaat bij elk antwoord de halve lijst mee.
+    genoemd = {int(n) for n in BRONNUMMER.findall(inhoud)}
+    async with SessionLocal() as s:
+        bericht = Bericht(
+            gesprek_id=gesprek_id,
+            rol="assistant",
+            modus=MODUS_INVENTARISATIE,
+            inhoud=inhoud,
+            bronnen=[b for b in bronnen if b["nummer"] in genoemd],
+            dekking=dekking,
+        )
+        s.add(bericht)
+        await s.commit()
+        yield _sse("klaar", {"berichtId": str(bericht.id)})
+
+
 @router.post(
     "/{gesprek_id}/berichten",
     response_class=StreamingResponse,
@@ -262,10 +360,18 @@ async def stel_vraag(
 
     Vraagt iemand in hoeveel documenten iets staat of om een overzicht over alles, dan leest de
     assistent eerst stukken uit meer documenten, tot een maximum (map-reduce, zie
-    app.rag.alles), en komt een telling van de gezochte termen in alle documenten mee."""
+    app.rag.alles), en komt een telling van de gezochte termen in alle documenten mee.
+
+    Hoort het gesprek bij een inventarisatie, dan komt het antwoord uit de rijen van die lijst en
+    niet uit de documenten (zie app.rag.inventarisatie_chat)."""
     embedder: EmbedClient = request.app.state.embedder
     chatmodel: Model = request.app.state.chatmodel
     vraag = body.inhoud.strip()
+    inventarisatie_id = gesprek.inventarisatie_id
+    if inventarisatie_id:
+        inv = await session.get(Inventarisatie, inventarisatie_id)
+        if inv.status != DocumentStatus.gereed:
+            raise HTTPException(409, "De inventarisatie loopt nog. Stel je vraag als hij klaar is.")
 
     eerdere = (
         await session.scalars(
@@ -277,7 +383,7 @@ async def stel_vraag(
     ).all()
     geschiedenis = [(b.rol, b.inhoud) for b in reversed(eerdere)]
 
-    modus = "chat"
+    modus = MODUS_INVENTARISATIE if inventarisatie_id else "chat"
     vraagbericht = Bericht(
         gesprek_id=gesprek.id,
         rol="user",
@@ -410,7 +516,9 @@ async def stel_vraag(
             yield _sse("klaar", {"berichtId": str(bericht.id)})
 
     return StreamingResponse(
-        stream(),
+        _antwoord_over_lijst(chatmodel, settings, inventarisatie_id, gesprek_id, vraag, eerdere)
+        if inventarisatie_id
+        else stream(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

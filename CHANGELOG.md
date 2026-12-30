@@ -17,6 +17,12 @@ project volgt [Semantic Versioning](https://semver.org/lang/nl/).
   zijn opnieuw te lezen. Downloaden als CSV. Vraagt iemand in de chat om een volledige lijst, dan
   geeft de chat een snel antwoord uit de beste bronnen en stelt een inventarisatie voor (event
   `inventarisatie`). In te stellen met `INVENTARISATIE_SECTIE_TOKENS`. Migratie `0007`.
+- Praten over een inventarisatie: knop "Stel een vraag over deze lijst" bij een lijst die klaar
+  is. Het antwoord komt uit de rijen en verwijst naar de rijnummers in de tabel. Is de lijst te
+  lang voor één aanroep, dan gaat hij in delen langs het taalmodel, zodat elke rij bekeken wordt;
+  tellingen komen uit de code. Gesprekken over een lijst staan bij die lijst en niet op het
+  tabblad Chat. In te stellen met `INVENTARISATIE_CHAT_TOKENS`, `INVENTARISATIE_DEEL_TOKENS` en
+  `INVENTARISATIE_CHAT_GELIJKTIJDIG`. Migratie `0009`.
 - Dekking per antwoord: onder elk antwoord in de chat staat uit hoeveel documenten stukken
   bekeken zijn, met een lijst van wat bekeken, mislukt en niet bekeken is. Vraagt iemand welke
   documenten het vorige antwoord gebruikte, dan komt het antwoord uit die bewaarde gegevens en

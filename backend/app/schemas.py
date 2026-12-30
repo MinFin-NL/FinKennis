@@ -71,6 +71,9 @@ class UploadResultaat(Schema):
 
 class GesprekIn(Schema):
     titel: str | None = Field(default=None, max_length=200)
+    inventarisatie_id: uuid.UUID | None = Field(
+        default=None, description="Praat over de lijst van deze inventarisatie"
+    )
 
 
 class BerichtIn(Schema):
@@ -85,7 +88,9 @@ class BerichtOut(Schema):
     inhoud: str
     bronnen: list[dict]
     dekking: dict | None = Field(
-        default=None, description="Welke documenten voor dit antwoord bekeken zijn en welke niet"
+        default=None,
+        description="Welke documenten voor dit antwoord bekeken zijn en welke niet; in een gesprek "
+        "over een inventarisatie hoeveel rijen",
     )
     created_at: datetime
 
@@ -93,6 +98,7 @@ class BerichtOut(Schema):
 class GesprekOut(Schema):
     id: uuid.UUID
     kennisbank_id: uuid.UUID
+    inventarisatie_id: uuid.UUID | None = None
     titel: str
     created_at: datetime
     owner_naam: str | None = Field(default=None, description="Wie het gesprek begon")

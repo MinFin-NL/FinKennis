@@ -79,6 +79,12 @@ class Settings(BaseSettings):
     # gelezen, in secties van zoveel tokens; een grotere sectie is goedkoper, maar dan slaat het
     # model eerder iets over.
     inventarisatie_sectie_tokens: int = 3000
+    # Praten over een inventarisatie (app.rag.inventarisatie_chat). Is de lijst groter dan
+    # inventarisatie_chat_tokens, dan kiest het model eerst per deel van inventarisatie_deel_tokens
+    # welke rijen bij de vraag passen; zo wordt elke rij bekeken.
+    inventarisatie_chat_tokens: int = 16000
+    inventarisatie_deel_tokens: int = 8000
+    inventarisatie_chat_gelijktijdig: int = 3
 
     cors_origins: list[str] = ["http://localhost:5190"]
 

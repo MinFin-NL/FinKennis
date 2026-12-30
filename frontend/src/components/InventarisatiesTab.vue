@@ -5,7 +5,7 @@ import BevestigDialog from './BevestigDialog.vue';
 import InventarisatieResultaat from './InventarisatieResultaat.vue';
 
 // beginVraag: wat iemand in de chat vroeg; staat klaar om aan te passen en te starten.
-const props = defineProps<{ kennisbank: Kennisbank; beginVraag: string }>();
+const props = defineProps<{ kennisbank: Kennisbank; beginVraag: string; mijnNaam: string | null }>();
 
 const inventarisaties = ref<Inventarisatie[]>([]);
 const actief = ref<string | null>(null);
@@ -81,7 +81,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <InventarisatieResultaat v-if="actief" :key="actief" :kennisbank="kennisbank" :id="actief" @terug="terug" />
+  <InventarisatieResultaat v-if="actief" :key="actief" :kennisbank="kennisbank" :id="actief" :mijn-naam="mijnNaam" @terug="terug" />
   <nldd-container v-else gap="24">
     <nldd-banner v-if="fout" variant="critical" text="Er ging iets mis" :supporting-text="fout" dismissible @dismiss="fout = null"></nldd-banner>
 
@@ -147,7 +147,7 @@ onUnmounted(() => {
     <BevestigDialog
       :open="!!teVerwijderen"
       :text="`${teVerwijderen?.titel ?? 'Inventarisatie'} verwijderen?`"
-      supporting-text="De lijst wordt verwijderd. Loopt de inventarisatie nog, dan stopt het lezen. Dit kun je niet ongedaan maken."
+      supporting-text="De lijst en de gesprekken erover worden verwijderd. Loopt de inventarisatie nog, dan stopt het lezen. Dit kun je niet ongedaan maken."
       actie="Verwijder"
       @close="teVerwijderen = null"
       @bevestig="verwijder"

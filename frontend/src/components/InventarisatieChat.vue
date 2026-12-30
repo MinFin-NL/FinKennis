@@ -1,0 +1,290 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref } from 'vue';
+import { api, stelVraag, type Gesprek, type Inventarisatie, type Kennisbank, type LijstBericht, type LijstDekking, type RijBron, type Voortgang } from '../api';
+import AntwoordTekst from './AntwoordTekst.vue';
+import BevestigDialog from './BevestigDialog.vue';
+import ChatInvoer from './ChatInvoer.vue';
+
+// Praten over de lijst van een inventarisatie. Anders dan in ChatTab komt het antwoord uit de
+// rijen van de lijst, en is een bron een rij.
+const props = defineProps<{ kennisbank: Kennisbank; inventarisatie: Inventarisatie; mijnNaam: string | null }>();
+const emit = defineEmits<{ rij: [bron: RijBron] }>();
+
+const SUGGESTIES = [
+  'Vat deze lijst kort samen',
+  'Wat zijn de belangrijkste rijen, en waarom?',
+  'Welke rijen komen in de meeste documenten voor?',
+];
+
+const gedeeld = computed(() => !props.kennisbank.eigen || props.kennisbank.aantalLeden > 0);
+const gesprekken = ref<Gesprek[]>([]);
+const actief = ref<Gesprek | null>(null);
+const berichten = ref<LijstBericht[]>([]);
+const bezig = ref(false);
+const voortgang = ref<Voortgang | null>(null);
+const fout = ref<string | null>(null);
+const teVerwijderen = ref<Gesprek | null>(null);
+const einde = ref<HTMLElement | null>(null);
+let controller: AbortController | null = null;
+
+async function laadGesprekken() {
+  try {
+    gesprekken.value = await api.gesprekken(props.kennisbank.id, props.inventarisatie.id);
+  } catch (e) {
+    fout.value = (e as Error).message;
+  }
+}
+
+async function open(g: Gesprek) {
+  fout.value = null;
+  try {
+    const detail = await api.lijstGesprek(g.id);
+    actief.value = detail;
+    berichten.value = detail.berichten;
+  } catch (e) {
+    fout.value = (e as Error).message;
+  }
+}
+
+function nieuw() {
+  controller?.abort();
+  actief.value = null;
+  berichten.value = [];
+  fout.value = null;
+  laadGesprekken();
+}
+
+function magVerwijderen(g: Gesprek) {
+  return g.eigen || props.kennisbank.eigen;
+}
+
+async function verwijder() {
+  const g = teVerwijderen.value;
+  if (!g) return;
+  try {
+    await api.verwijderGesprek(g.id);
+    if (actief.value?.id === g.id) nieuw();
+    else await laadGesprekken();
+  } catch (e) {
+    fout.value = (e as Error).message;
+  }
+}
+
+function bericht(rol: 'user' | 'assistant', inhoud: string): LijstBericht {
+  const nu = new Date().toISOString();
+  return {
+    id: `${rol}-${nu}`,
+    rol,
+    auteurNaam: rol === 'user' ? props.mijnNaam : null,
+    inhoud,
+    bronnen: [],
+    dekking: null,
+    createdAt: nu,
+  };
+}
+
+async function verstuur(vraag: string) {
+  if (bezig.value) return;
+  fout.value = null;
+  voortgang.value = null;
+  bezig.value = true;
+  const mijn = new AbortController();
+  controller = mijn;
+  try {
+    const gesprek = actief.value ?? (await api.maakGesprek(props.kennisbank.id, props.inventarisatie.id));
+    actief.value = gesprek;
+    berichten.value.push(bericht('user', vraag), bericht('assistant', ''));
+    // Via de reactieve array muteren, zodat Vue elke token ziet.
+    const antwoord = berichten.value[berichten.value.length - 1];
+    nextTick(() => einde.value?.scrollIntoView({ block: 'center' }));
+    await stelVraag<RijBron, LijstDekking>(
+      gesprek.id,
+      vraag,
+      {
+        bronnen: (b) => (antwoord.bronnen = b),
+        dekking: (d) => (antwoord.dekking = d),
+        voortgang: (v) => (voortgang.value = v),
+        token: (t) => (antwoord.inhoud += t),
+      },
+      mijn.signal,
+    );
+  } catch (e) {
+    if ((e as Error).name !== 'AbortError') fout.value = (e as Error).message;
+  } finally {
+    bezig.value = false;
+    controller = null;
+  }
+}
+
+// Alleen de rijen waar het antwoord echt naar verwijst.
+function geciteerd(b: LijstBericht) {
+  const nummers = new Set([...b.inhoud.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])));
+  return b.bronnen.filter((bron) => nummers.has(bron.nummer));
+}
+
+function klaar(i: number) {
+  return !(bezig.value && i === berichten.value.length - 1);
+}
+
+function plek(b: RijBron) {
+  const meer = b.aantalDocumenten - 1;
+  return (
+    b.bestandsnaam +
+    (b.pagina ? `, pagina ${b.pagina}` : '') +
+    (meer > 0 ? ` en ${meer} ${meer === 1 ? 'ander document' : 'andere documenten'}` : '')
+  );
+}
+
+// De aantallen telt de server, niet het taalmodel; welke rijen passen, kiest het model wel.
+function dekkingTekst(d: LijstDekking) {
+  const delen = [`${d.rijenTotaal - d.rijenNietBekeken} van ${d.rijenTotaal} rijen bekeken`];
+  if (d.rijenPassend !== null) {
+    delen.push(`${d.rijenPassend} passen bij je vraag`);
+  }
+  if (d.rijenNietBekeken) delen.push(`${d.rijenNietBekeken} mislukt`);
+  return delen.join(' · ');
+}
+
+function datum(iso: string) {
+  return new Date(iso).toLocaleString('nl-NL', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+onMounted(laadGesprekken);
+</script>
+
+<template>
+  <nldd-container gap="24">
+    <nldd-container v-if="actief" layout="wrap" gap="8">
+      <nldd-button appearance="secondary" start-icon="plus" text="Nieuw gesprek" @click="nieuw"></nldd-button>
+      <nldd-button
+        v-if="magVerwijderen(actief)"
+        appearance="secondary"
+        start-icon="trash"
+        text="Verwijder gesprek"
+        :disabled="bezig"
+        @click="teVerwijderen = actief"
+      ></nldd-button>
+    </nldd-container>
+
+    <nldd-banner v-if="fout" variant="critical" text="Er ging iets mis" :supporting-text="fout" dismissible @dismiss="fout = null"></nldd-banner>
+
+    <nldd-container v-if="!actief" gap="16" horizontal-alignment="center">
+      <nldd-inline-dialog
+        icon="sparkles"
+        text="Stel een vraag over deze lijst"
+        supporting-text="Vraag om een samenvatting, of naar rijen over een onderwerp of organisatie. Het antwoord komt uit de lijst en verwijst naar de rijnummers."
+      ></nldd-inline-dialog>
+      <nldd-container layout="wrap" gap="8" horizontal-alignment="center" max-width="760px">
+        <nldd-button
+          v-for="s in SUGGESTIES"
+          :key="s"
+          appearance="neutral-tinted"
+          size="sm"
+          start-icon="sparkles"
+          :text="s"
+          :disabled="bezig"
+          @click="verstuur(s)"
+        ></nldd-button>
+      </nldd-container>
+    </nldd-container>
+
+    <nldd-container v-else gap="24" role="log" aria-live="polite" aria-label="Gesprek over de lijst">
+      <template v-for="(b, i) in berichten" :key="b.id">
+        <nldd-box v-if="b.rol === 'user'" background="accent-tinted">
+          <nldd-container padding="12" gap="8">
+            <nldd-text v-if="gedeeld && b.auteurNaam" size="sm" color="secondary">{{ b.auteurNaam }}</nldd-text>
+            <span class="vraag-tekst">{{ b.inhoud }}</span>
+          </nldd-container>
+        </nldd-box>
+        <nldd-container v-else gap="12">
+          <nldd-activity-indicator
+            v-if="!b.inhoud && !klaar(i)"
+            size="24"
+            :text="
+              voortgang && voortgang.gelezen < voortgang.totaal
+                ? `Lijst doorlezen: ${voortgang.gelezen} van ${voortgang.totaal} rijen`
+                : 'Antwoord wordt gemaakt'
+            "
+            show-text
+          ></nldd-activity-indicator>
+          <AntwoordTekst :tekst="b.inhoud" />
+          <nldd-container v-if="klaar(i) && geciteerd(b).length" gap="8">
+            <nldd-text size="sm" color="secondary">Rijen uit de lijst</nldd-text>
+            <nldd-list appearance="box-tinted" accessible-label="Rijen bij dit antwoord">
+              <nldd-list-item v-for="bron in geciteerd(b)" :key="bron.nummer" size="sm">
+                <nldd-list-item-segment button width="full" @click="emit('rij', bron)">
+                  <nldd-text-cell width="fit-content" :text="`[${bron.nummer}]`" vertical-alignment="top"></nldd-text-cell>
+                  <nldd-spacer-cell size="8"></nldd-spacer-cell>
+                  <!-- Via het slot: anders leest de cel **…** uit een document als opmaak. -->
+                  <nldd-text-cell>
+                    {{ bron.naam }}
+                    <span slot="supporting-text">{{ plek(bron) }}</span>
+                  </nldd-text-cell>
+                  <template v-if="!bron.citaatGevonden">
+                    <nldd-spacer-cell size="8"></nldd-spacer-cell>
+                    <nldd-cell><nldd-badge size="sm" color="warning" text="Citaat niet gevonden"></nldd-badge></nldd-cell>
+                  </template>
+                  <nldd-spacer-cell size="8"></nldd-spacer-cell>
+                  <nldd-icon-cell size="20" color="secondary" icon="chevron-right"></nldd-icon-cell>
+                </nldd-list-item-segment>
+              </nldd-list-item>
+            </nldd-list>
+          </nldd-container>
+          <nldd-text v-if="b.dekking && klaar(i)" size="sm" color="secondary">{{ dekkingTekst(b.dekking) }}</nldd-text>
+        </nldd-container>
+      </template>
+    </nldd-container>
+    <div ref="einde"></div>
+
+    <ChatInvoer
+      :bezig="bezig"
+      :vervolg="!!actief"
+      :inzichten="null"
+      placeholder="Stel een vraag over deze lijst…"
+      uitleg="De antwoorden komen uit deze lijst, niet uit de hele documenten. Gemaakt door AI, kan fouten bevatten. Controleer de rijen."
+      @verstuur="verstuur"
+      @stop="controller?.abort()"
+    />
+
+    <nldd-container v-if="!actief && gesprekken.length" gap="8">
+      <nldd-title size="5" heading-level="3" text="Eerdere gesprekken over deze lijst"></nldd-title>
+      <nldd-list appearance="box-base" accessible-label="Eerdere gesprekken over deze lijst">
+        <nldd-list-item v-for="g in gesprekken" :key="g.id">
+          <nldd-list-item-segment button width="full" @click="open(g)">
+            <nldd-text-cell
+              :text="g.titel"
+              :supporting-text="datum(g.createdAt) + (gedeeld ? ` · gestart door ${g.eigen ? 'jij' : (g.ownerNaam ?? 'een collega')}` : '')"
+            ></nldd-text-cell>
+            <nldd-spacer-cell size="8"></nldd-spacer-cell>
+            <nldd-icon-cell size="20" color="secondary" icon="chevron-right"></nldd-icon-cell>
+          </nldd-list-item-segment>
+          <nldd-list-item-segment
+            v-if="magVerwijderen(g)"
+            button
+            :accessible-label="`${g.titel} verwijderen`"
+            @click="teVerwijderen = g"
+          >
+            <nldd-icon-cell size="20" color="secondary" icon="trash"></nldd-icon-cell>
+          </nldd-list-item-segment>
+        </nldd-list-item>
+      </nldd-list>
+    </nldd-container>
+  </nldd-container>
+
+  <Teleport to="body">
+    <BevestigDialog
+      :open="!!teVerwijderen"
+      :text="`${teVerwijderen?.titel ?? 'Gesprek'} verwijderen?`"
+      supporting-text="Het gesprek en alle vragen en antwoorden erin worden verwijderd. De lijst blijft staan."
+      actie="Verwijder"
+      @close="teVerwijderen = null"
+      @bevestig="verwijder"
+    />
+  </Teleport>
+</template>
+
+<style scoped>
+.vraag-tekst {
+  white-space: pre-line;
+}
+</style>

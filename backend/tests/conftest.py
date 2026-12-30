@@ -124,6 +124,9 @@ class FakeChat:
         self.inventarisecties: list[str] = []
         self.vermeldingen = _geen_bevindingen
         self.groepen = _geen_bevindingen
+        self.breed = False
+        self.kiesprompts: list[str] = []
+        self.kies = lambda prompt: []
         self.model = FunctionModel(self._gestructureerd, stream_function=self._antwoord)
 
     def _gestructureerd(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -140,6 +143,13 @@ class FakeChat:
                 "volledige_lijst": self.volledige_lijst,
                 "over_bronnen": self.over_bronnen,
             }
+        elif "breed" in velden:
+            self.herschrijfberichten = _als_tekst(messages)
+            vraag = prompt.rsplit("raag: ", 1)[-1]
+            args = {"vraag": self.herschreven or vraag, "breed": self.breed}
+        elif "nummers" in velden:
+            self.kiesprompts.append(prompt)
+            args = {"nummers": self.kies(prompt)}
         elif "kolommen" in velden:
             args = {"titel": "Lijst", "zoekopdracht": "Alles", "kolommen": self.kolommen}
         elif "vermeldingen" in velden:
