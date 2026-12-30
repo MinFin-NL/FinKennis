@@ -131,7 +131,7 @@ def secties(fragmenten: list[Fragment], max_tokens: int) -> list[list[Fragment]]
     return uit
 
 
-def _sectietekst(bestandsnaam: str, sectie: list[Fragment]) -> str:
+def sectietekst(bestandsnaam: str, sectie: list[Fragment]) -> str:
     delen = []
     for i, f in enumerate(sectie, start=1):
         kop = f"[{i}]"
@@ -151,7 +151,7 @@ async def _lees_sectie(
     model: Model, bestandsnaam: str, sectie: list[Fragment], slot: asyncio.Semaphore
 ) -> list[NieuwInzicht]:
     async with slot:
-        resultaat = await bevinding_agent.run(_sectietekst(bestandsnaam, sectie), model=model)
+        resultaat = await bevinding_agent.run(sectietekst(bestandsnaam, sectie), model=model)
     uit = []
     for b in resultaat.output.bevindingen:
         ids = list(dict.fromkeys(sectie[n - 1].id for n in b.fragmenten if 1 <= n <= len(sectie)))

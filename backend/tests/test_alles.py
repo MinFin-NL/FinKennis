@@ -9,6 +9,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.rag.alles import Lezer, Stuk, TeLezen, groepen
 from app.rag.retrieval import Bron, tel_term
+from tests.conftest import _elk_document_eerste_stuk
 from tests.test_api import DOC, _sse_events, _verwerk_wachtrij
 
 JBR_2024 = b"""# Jaarrapportage 2024
@@ -173,6 +174,24 @@ async def test_mislukt_groepje_telt_als_niet_gelezen(fake_chat):
     assert [n async for n in lezer.lees()][-1] == 2
     assert lezer.niet_gelezen == 1
     assert [b.bron.bestandsnaam for b in lezer.bevindingen] == ["goed.md"]
+
+
+async def test_na_een_mislukt_groepje_wordt_elk_document_apart_gelezen(fake_chat):
+    def lezen(groep: str):
+        if "kapot.md" in groep:
+            raise ModelHTTPError(status_code=400, model_name="nep", body="content_filter")
+        return _elk_document_eerste_stuk(groep)
+
+    fake_chat.lezen = lezen
+    a, kapot, b = _te_lezen("a.md"), _te_lezen("kapot.md"), _te_lezen("b.md")
+    apart = _te_lezen("groot.md", woorden=300)
+    lezer = Lezer(fake_chat.model, "Vraag?", [a, kapot, b, apart], 100, gelijktijdig=1)
+    assert len(lezer.groepen) == 2
+
+    # Eerst telt alleen wat gelukt is; aan het eind is elk document afgehandeld.
+    assert [n async for n in lezer.lees()] == [1, 2, 3, 4]
+    assert lezer.mislukt == {kapot.document_id}
+    assert [x.bron.bestandsnaam for x in lezer.bevindingen] == ["a.md", "b.md", "groot.md"]
 
 
 async def test_alles_mislukt_geeft_de_fout_door(fake_chat):

@@ -60,12 +60,13 @@ class Settings(BaseSettings):
     chat_per_document: int = 2
     chat_max_fragmenten: int = 18
 
-    # Vragen over alle documenten ('in hoeveel documenten…', 'een overzicht van alles'): elk
-    # document dat ertoe kan doen wordt gelezen (map), daarna komt één antwoord uit wat elk
-    # document erover zegt (reduce); zie app.rag.alles. Alle documenten waar een gezochte term
-    # in staat doen mee, aangevuld met de best passende tot alles_max_documenten. Dit kost
-    # ongeveer 1000 tokens per document; alles_max_documenten 0 zet het uit.
-    alles_max_documenten: int = 150
+    # Brede vragen ('wat valt op over alle documenten?'): uit de documenten die er het meest toe
+    # doen worden stukken gelezen (map), daarna komt één antwoord uit wat elk document erover
+    # zegt (reduce); zie app.rag.alles. Documenten waar een gezochte term in staat gaan voor,
+    # aangevuld met de best passende, samen hooguit alles_max_documenten. Dit kost ongeveer 1000
+    # tokens per document; 0 zet het uit. Bewust niet hoger: de chat is er voor een snel
+    # antwoord, een inventarisatie leest alles.
+    alles_max_documenten: int = 40
     alles_fragmenten_per_document: int = 3
     alles_inzichten_per_document: int = 2
     alles_tekens_per_fragment: int = 1200
@@ -73,6 +74,11 @@ class Settings(BaseSettings):
     # chatmodel heeft een tokenlimiet per minuut die de chat en de inzichten ook gebruiken.
     alles_tokens_per_aanroep: int = 6000
     alles_gelijktijdig: int = 3
+
+    # Inventarisaties: een volledige lijst uit alle documenten. Elk document wordt helemaal
+    # gelezen, in secties van zoveel tokens; een grotere sectie is goedkoper, maar dan slaat het
+    # model eerder iets over.
+    inventarisatie_sectie_tokens: int = 3000
 
     cors_origins: list[str] = ["http://localhost:5190"]
 

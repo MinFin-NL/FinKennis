@@ -7,13 +7,14 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from app.api import documenten, gebruikers, gesprekken, kennisbanken
+from app.api import documenten, gebruikers, gesprekken, inventarisaties, kennisbanken
 from app.auth import _signing_key
 from app.config import get_settings
 from app.db import SessionLocal, engine
 from app.errors import install_handlers
 from app.keycloak import KeycloakAdmin
 from app.llm import maak_taalmodellen
+from app.rag import inventarisatie_worker
 from app.rag.ingest_worker import requeue_stuck, run_inzichten_worker, run_worker
 
 # Geen welkomstbanner van Pydantic AI tussen de serverlogs.
@@ -42,6 +43,12 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(run_worker(SessionLocal, app.state.embedder, settings))
             for _ in range(settings.ingest_concurrency)
         ]
+        await inventarisatie_worker.requeue_stuck(SessionLocal)
+        workers.append(
+            asyncio.create_task(
+                inventarisatie_worker.run_worker(SessionLocal, app.state.chatmodel, settings)
+            )
+        )
         if settings.inzichten_enabled:
             workers.append(
                 asyncio.create_task(
@@ -92,6 +99,7 @@ def create_app() -> FastAPI:
     v1 = APIRouter(prefix="/api/v1")
     v1.include_router(kennisbanken.router)
     v1.include_router(documenten.router)
+    v1.include_router(inventarisaties.router)
     v1.include_router(gesprekken.kb_router)
     v1.include_router(gesprekken.router)
     v1.include_router(gebruikers.mij_router)

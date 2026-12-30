@@ -31,8 +31,9 @@ document bij elkaar. Ze komen uit de documenten die het best bij de vraag passen
 daar niet als inzicht is bewaard.
 - Inzichten: bevindingen die vooraf uit de documenten zijn gehaald door elk document helemaal te \
 lezen, per document bij elkaar, met het stuk tekst waar ze op steunen.
-- Bevindingen: bij een vraag over alle documenten is elk document dat ertoe kan doen voor deze \
-vraag gelezen. Per document staat wat het over de vraag zegt, met het stuk waar dat op steunt.
+- Bevindingen: bij een brede vraag zijn stukken gelezen uit de documenten die er het meest toe \
+doen, tot een maximum. Per document staat wat het over de vraag zegt, met het stuk waar dat op \
+steunt.
 Fragmenten en inzichten komen uit de documenten die het best bij de vraag passen. Boven de \
 bronnen staat uit hoeveel van de documenten in de kennisbank ze komen, of hoeveel er gelezen zijn.
 
@@ -48,6 +49,9 @@ van de bron, zo: [1] of [2][3]. Verzin niets en laat een bron niets zeggen wat e
 - Eerdere antwoorden in dit gesprek zijn geen bron. Herhaal iets uit het gesprek alleen als de \
 bronnen van nu het ook zeggen.
 - Staat het antwoord niet in de bronnen, zeg dat dan eerlijk.
+- De aantallen boven de bronnen gaan alleen over deze vraag. Zeg nooit hoeveel of welke \
+documenten je voor een eerder antwoord gebruikte: dat weet je niet. Verwijs daarvoor naar \
+'Welke documenten?' onder dat antwoord.
 
 Kies de vorm die bij de vraag past:
 - Vraagt de gebruiker een feit (een bedrag, datum, regel), geef dan een kort antwoord met bron.
@@ -79,7 +83,7 @@ in B1-taal waar dat kan.
 
 
 PLANPROMPT = """Je bereidt een vraag over een verzameling documenten voor op het zoeken. \
-Geef drie dingen.
+Geef vijf dingen.
 
 1. zoekvraag: de vraag herschreven voor een zoekmachine die het gesprek niet kent. Zet het \
 onderwerp uit het gesprek er letterlijk in: vervang woorden als 'dat', 'die', 'het' of 'hij' \
@@ -100,6 +104,16 @@ afkorting bij als die in de vraag of het gesprek staat, of als je zeker weet dat
 is (zoals JBR voor Jaarrapportage Bedrijfsvoering Rijk). Leeg als de vraag niet om een \
 bepaalde term gaat.
 
+4. volledige_lijst: true als de gebruiker een volledige opsomming of tabel wil van alles van een \
+soort uit de documenten, zoals 'geef alle genoemde rapportages' of 'zet alle toezeggingen in een \
+tabel'. false bij een telling van een term, een samenvatting of een overzicht van wat opvalt.
+
+5. over_bronnen: true als de gebruiker alleen wil weten hoe je vorige antwoord tot stand kwam: \
+hoeveel of welke documenten je daarvoor hebt gebruikt, gelezen of overgeslagen. Bijvoorbeeld \
+'hoeveel documenten heb je hiervoor gebruikt en welke zijn dat?' of 'heb je alles gelezen?'. \
+false als de vraag over de inhoud van de documenten gaat, zoals 'welke documenten gaan over \
+inhuur?' of 'in welke documenten staat dat?'.
+
 Voorbeeld:
 Gebruiker: Hoeveel verlofdagen heb ik per jaar?
 Assistent: Bij een fulltime dienstverband heb je 25 verlofdagen per jaar.
@@ -107,6 +121,8 @@ Vervolgvraag: En als ik 32 uur werk?
 zoekvraag: Hoeveel verlofdagen per jaar heb ik als ik 32 uur per week werk?
 reikwijdte: gericht
 termen: []
+volledige_lijst: false
+over_bronnen: false
 """
 
 
@@ -114,6 +130,12 @@ class Plan(BaseModel):
     zoekvraag: str = Field(description="De vraag, zo dat hij zonder het gesprek te begrijpen is")
     reikwijdte: Literal["gericht", "alle_documenten"]
     termen: list[str] = Field(description="Letterlijk te zoeken of te tellen termen")
+    volledige_lijst: bool = Field(
+        default=False, description="De gebruiker wil alles van een soort opgesomd"
+    )
+    over_bronnen: bool = Field(
+        default=False, description="De vraag gaat alleen over hoe het vorige antwoord is gemaakt"
+    )
 
 
 # Bronnummers in eerdere antwoorden horen bij de bronnen van toen, niet bij die van nu.
@@ -170,6 +192,8 @@ async def plan_vraag(model: Model, vraag: str, geschiedenis: list[tuple[str, str
         zoekvraag=plan.zoekvraag.strip() or vraag,
         reikwijdte=plan.reikwijdte,
         termen=list(dict.fromkeys(t for t in termen if t))[:MAX_TERMEN],
+        volledige_lijst=plan.volledige_lijst,
+        over_bronnen=plan.over_bronnen and bool(geschiedenis),
     )
 
 
@@ -191,8 +215,8 @@ class Context:
     tellingen: dict[str, list[Treffer]] = field(default_factory=dict)
     # Bij een vraag over alle documenten: wat de gelezen documenten erover zeggen.
     bevindingen: list[Bevinding] = field(default_factory=list)
-    gelezen: int = 0  # zoveel documenten zijn voor deze vraag gelezen
-    niet_gelezen: int = 0  # en zoveel mislukten
+    gelezen: int = 0  # van zoveel documenten zijn voor deze vraag stukken gelezen
+    niet_gelezen: int = 0  # zoveel mislukten; die tellen niet mee in gelezen
 
     def documenten(self) -> int:
         """Uit hoeveel verschillende documenten de bronnen komen."""
@@ -306,14 +330,18 @@ def vraag_met_context(vraag: str, ctx: Context) -> str:
         delen.append("# Bevindingen per document\n\n" + "\n\n".join(regels))
     if not delen:
         delen.append("Er zijn geen bronnen gevonden in de kennisbank.")
-    if ctx.gelezen:
+    if ctx.gelezen or ctx.niet_gelezen:
         relevant = len({b.bron.document_id for b in ctx.bevindingen})
         kop = (
             f"Voor deze vraag zijn {ctx.gelezen} van de {ctx.documenten_in_kennisbank} documenten "
-            f"in de kennisbank gelezen; {relevant} daarvan zeggen er iets over."
+            f"in de kennisbank gelezen; {relevant} daarvan zeggen er iets over. Van elk document "
+            "zijn alleen de stukken gelezen die het best bij de vraag passen."
         )
         if ctx.niet_gelezen:
             kop += f" {ctx.niet_gelezen} documenten konden niet worden gelezen."
+        overgeslagen = ctx.documenten_in_kennisbank - ctx.gelezen - ctx.niet_gelezen
+        if overgeslagen > 0:
+            kop += f" {overgeslagen} documenten zijn niet bekeken; zeg dat bij een overzicht."
         delen.insert(0, kop)
     elif ctx.bronnen() and ctx.documenten() < ctx.documenten_in_kennisbank:
         # Alleen als het model niet alles ziet: dan moet een overzicht dat zeggen.

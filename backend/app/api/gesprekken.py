@@ -1,6 +1,5 @@
 import json
 import logging
-import re
 import uuid
 from typing import Annotated
 
@@ -18,8 +17,9 @@ from app.auth import CurrentUser, User
 from app.config import Settings, get_settings
 from app.db import SessionLocal
 from app.llm import EmbedClient, EmbedError
-from app.models import Bericht, Gesprek, Kennisbank
+from app.models import Bericht, Document, Gesprek, Kennisbank
 from app.rag.alles import Lezer, verzamel
+from app.rag.dekking import BRONNUMMER, dekking_antwoord, maak_dekking
 from app.rag.embedding import embed_query
 from app.rag.generation import (
     Context,
@@ -109,9 +109,6 @@ async def verwijder(gesprek: ToegankelijkGesprek, user: CurrentUser, session: Se
     await session.commit()
 
 
-_BRONNUMMER = re.compile(r"\[(\d+)\]")
-
-
 def _eerdere_bronnen(eerdere: list[Bericht], maximum: int) -> tuple[list[uuid.UUID], dict]:
     """De fragmenten waar eerdere antwoorden naar verwezen, nieuwste antwoord eerst, en per
     fragment het inzicht dat er toen bij hoorde. Alleen geciteerde bronnen: daar ging het
@@ -121,7 +118,7 @@ def _eerdere_bronnen(eerdere: list[Bericht], maximum: int) -> tuple[list[uuid.UU
     for b in eerdere:  # nieuwste eerst
         if b.rol != "assistant":
             continue
-        geciteerd = {int(n) for n in _BRONNUMMER.findall(b.inhoud)}
+        geciteerd = {int(n) for n in BRONNUMMER.findall(b.inhoud)}
         for bron in b.bronnen or []:
             if bron.get("nummer") not in geciteerd:
                 continue
@@ -131,6 +128,33 @@ def _eerdere_bronnen(eerdere: list[Bericht], maximum: int) -> tuple[list[uuid.UU
             if bron.get("inzicht"):
                 inzichten.setdefault(cid, bron["inzicht"])
     return ids[:maximum], inzichten
+
+
+# Een antwoord over de bronnen van een eerder antwoord; het heeft zelf geen dekking.
+MODUS_DEKKING = "dekking"
+
+
+async def _antwoord_over_bronnen(gesprek_id: uuid.UUID, vraag_id: uuid.UUID) -> str | None:
+    """Welke documenten het laatste inhoudelijke antwoord gebruikte, uit wat daarbij bewaard is.
+    None als er nog geen antwoord is."""
+    async with SessionLocal() as s:
+        berichten = (
+            await s.scalars(
+                select(Bericht)
+                .where(Bericht.gesprek_id == gesprek_id, Bericht.id != vraag_id)
+                .order_by(Bericht.created_at)
+            )
+        ).all()
+    vraag, laatste = "", None
+    for b in berichten:
+        if b.rol == "user":
+            vraag = b.inhoud
+        elif b.modus != MODUS_DEKKING:
+            laatste = (vraag, b)
+    if laatste is None:
+        return None
+    vraag, b = laatste
+    return dekking_antwoord(vraag, b.inhoud, b.bronnen or [], b.dekking)
 
 
 def _samen(eerder: list[Bron], nieuw: list[Bron], maximum: int) -> list[Bron]:
@@ -224,7 +248,10 @@ async def stel_vraag(
     """Stelt een vraag en streamt het antwoord als server-sent events:
     `bronnen` (de gevonden fragmenten), dan `token` per stukje tekst, en tot slot `klaar`
     of `fout`. Bij een vraag over alle documenten komt daarvoor `voortgang` (gelezen, totaal)
-    na elk groepje gelezen documenten.
+    na elk groepje gelezen documenten. Vraagt iemand om een volledige lijst, dan komt eerst
+    `inventarisatie` (vraag): die lijst kan beter als inventarisatie (zie app.rag.inventarisatie).
+    Na `bronnen` komt `dekking`: welke documenten bekeken zijn en welke niet. Vraagt iemand welke
+    documenten het vorige antwoord gebruikte, dan komt het antwoord uit die bewaarde dekking.
 
     Er is één manier van vragen. De assistent krijgt steeds drie dingen: de bronnen waar
     eerdere antwoorden naar verwezen (zodat je kunt doorpraten), de fragmenten die bij de vraag
@@ -234,8 +261,8 @@ async def stel_vraag(
     meedenken staat apart.
 
     Vraagt iemand in hoeveel documenten iets staat of om een overzicht over alles, dan leest de
-    assistent eerst elk document dat ertoe kan doen (map-reduce, zie app.rag.alles), en komt
-    een telling van de gezochte termen in alle documenten mee."""
+    assistent eerst stukken uit meer documenten, tot een maximum (map-reduce, zie
+    app.rag.alles), en komt een telling van de gezochte termen in alle documenten mee."""
     embedder: EmbedClient = request.app.state.embedder
     chatmodel: Model = request.app.state.chatmodel
     vraag = body.inhoud.strip()
@@ -251,35 +278,58 @@ async def stel_vraag(
     geschiedenis = [(b.rol, b.inhoud) for b in reversed(eerdere)]
 
     modus = "chat"
-    session.add(
-        Bericht(
-            gesprek_id=gesprek.id,
-            rol="user",
-            auteur_naam=weergavenaam(user),
-            modus=modus,
-            inhoud=vraag,
-            bronnen=[],
-        )
+    vraagbericht = Bericht(
+        gesprek_id=gesprek.id,
+        rol="user",
+        auteur_naam=weergavenaam(user),
+        modus=modus,
+        inhoud=vraag,
+        bronnen=[],
     )
+    session.add(vraagbericht)
     if gesprek.titel == NIEUW_GESPREK:
         gesprek.titel = vraag[:80] + ("…" if len(vraag) > 80 else "")
     await session.commit()
 
-    gesprek_id, kennisbank_id = gesprek.id, gesprek.kennisbank_id
+    gesprek_id, kennisbank_id, vraag_id = gesprek.id, gesprek.kennisbank_id, vraagbericht.id
 
     async def stream():
         antwoord: list[str] = []
         bronnen_json: list[dict] = []
+        dekking: dict | None = None
         try:
             # Een vervolgvraag ('en voor deeltijders?') vindt zelf weinig; zoek daarom met een
             # versie die het onderwerp uit het gesprek meeneemt. Het plan zegt ook of alle
             # documenten gelezen moeten worden, en welke termen in alle documenten te tellen.
             plan = await plan_vraag(chatmodel, vraag, geschiedenis)
+            if plan.over_bronnen and (tekst := await _antwoord_over_bronnen(gesprek_id, vraag_id)):
+                yield _sse("token", tekst)
+                async with SessionLocal() as s:
+                    bericht = Bericht(
+                        gesprek_id=gesprek_id, rol="assistant", modus=MODUS_DEKKING, inhoud=tekst
+                    )
+                    s.add(bericht)
+                    await s.commit()
+                yield _sse("klaar", {"berichtId": str(bericht.id)})
+                return
+            if plan.volledige_lijst:
+                # De chat ziet per document maar een paar stukken; zo'n lijst is nooit volledig.
+                # Liefst de vraag zelf: daar staan de gewenste kolommen letterlijk in.
+                yield _sse("inventarisatie", {"vraag": plan.zoekvraag if geschiedenis else vraag})
             vector = await embed_query(embedder, plan.zoekvraag)
             ids, eerdere_inzichten = _eerdere_bronnen(eerdere, settings.chat_eerdere_bronnen)
-            alles = plan.reikwijdte == "alle_documenten" and settings.alles_max_documenten > 0
+            # Een volledige lijst hoort bij een inventarisatie (hierboven voorgesteld); dan is een
+            # snel antwoord uit de beste bronnen genoeg.
+            alles = (
+                plan.reikwijdte == "alle_documenten"
+                and not plan.volledige_lijst
+                and settings.alles_max_documenten > 0
+            )
             async with SessionLocal() as s:
                 in_kennisbank = await aantal_documenten(s, kennisbank_id)
+                documenten = (
+                    await s.scalars(select(Document).where(Document.kennisbank_id == kennisbank_id))
+                ).all()
                 tellingen = {t: await tel_term(s, kennisbank_id, t) for t in plan.termen}
                 if alles:
                     te_lezen = await verzamel(
@@ -298,6 +348,7 @@ async def stel_vraag(
                     ctx = await _gerichte_context(s, kennisbank_id, plan.zoekvraag, vector, ids)
                     ctx.eerdere_inzichten = eerdere_inzichten
                     ctx.documenten_in_kennisbank = in_kennisbank
+                    bekeken, mislukt = set(), set()
 
             if alles:
                 # Map: elk document lezen. Dat duurt even; de voortgang gaat mee naar de gebruiker.
@@ -317,12 +368,16 @@ async def stel_vraag(
                     eerdere_inzichten,
                     in_kennisbank,
                     bevindingen=lezer.bevindingen,
-                    gelezen=len(te_lezen),
+                    gelezen=len(te_lezen) - lezer.niet_gelezen,
                     niet_gelezen=lezer.niet_gelezen,
                 )
+                bekeken, mislukt = {d.document_id for d in te_lezen}, lezer.mislukt
             ctx.tellingen = tellingen
             bronnen_json = ctx.bronnen_json()
             yield _sse("bronnen", bronnen_json)
+            bekeken = bekeken | {b.document_id for b in ctx.bronnen()}
+            dekking = maak_dekking(documenten, bekeken, mislukt, alles)
+            yield _sse("dekking", dekking)
 
             async with antwoord_agent.run_stream(
                 vraag_met_context(vraag, ctx),
@@ -348,6 +403,7 @@ async def stel_vraag(
                 modus=modus,
                 inhoud="".join(antwoord),
                 bronnen=bronnen_json,
+                dekking=dekking,
             )
             s.add(bericht)
             await s.commit()

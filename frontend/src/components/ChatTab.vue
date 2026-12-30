@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
-import { api, stelVraag, type Bericht, type Gesprek, type InzichtenStatus, type Kennisbank, type Voortgang } from '../api';
+import { api, stelVraag, type Bericht, type Dekking, type Gesprek, type InzichtenStatus, type Kennisbank, type Voortgang } from '../api';
 import AntwoordTekst from './AntwoordTekst.vue';
 import BevestigDialog from './BevestigDialog.vue';
+import DekkingSheet from './DekkingSheet.vue';
 import InzichtenVoortgang from './InzichtenVoortgang.vue';
 
 const props = defineProps<{ kennisbank: Kennisbank; inzichten: InzichtenStatus | null; mijnNaam: string | null }>();
@@ -21,7 +22,7 @@ const SUGGESTIES = [
   "Welke risico's komen in meer documenten terug?",
   'Waar spreken de documenten elkaar tegen?',
 ];
-const emit = defineEmits<{ naarDocumenten: [] }>();
+const emit = defineEmits<{ naarDocumenten: []; inventariseer: [vraag: string] }>();
 
 const gesprekken = ref<Gesprek[]>([]);
 const actief = ref<Gesprek | null>(null);
@@ -30,7 +31,11 @@ const bezig = ref(false);
 // Bij een vraag over alle documenten: hoe ver het lezen is.
 const voortgang = ref<Voortgang | null>(null);
 const fout = ref<string | null>(null);
+// Vraagt iemand om een volledige lijst, dan stelt de chat een inventarisatie voor.
+const voorstel = ref<string | null>(null);
 const teVerwijderen = ref<Gesprek | null>(null);
+// Het antwoord waarvan de bekeken documenten open staan.
+const dekkingVan = ref<Bericht | null>(null);
 let controller: AbortController | null = null;
 
 async function laadGesprekken() {
@@ -43,6 +48,7 @@ async function laadGesprekken() {
 
 async function open(g: Gesprek) {
   fout.value = null;
+  voorstel.value = null;
   const detail = await api.gesprek(g.id);
   actief.value = detail;
   berichten.value = detail.berichten;
@@ -54,6 +60,7 @@ function nieuw() {
   actief.value = null;
   berichten.value = [];
   fout.value = null;
+  voorstel.value = null;
   laadGesprekken();
 }
 
@@ -141,6 +148,7 @@ async function verstuur(vraag: string) {
   if (bezig.value) return;
   fout.value = null;
   voortgang.value = null;
+  voorstel.value = null;
   bezig.value = true;
   controller = new AbortController();
   try {
@@ -155,6 +163,7 @@ async function verstuur(vraag: string) {
       modus: 'chat',
       inhoud: vraag,
       bronnen: [],
+      dekking: null,
       createdAt: nu,
     });
     berichten.value.push({
@@ -164,6 +173,7 @@ async function verstuur(vraag: string) {
       modus: 'chat',
       inhoud: '',
       bronnen: [],
+      dekking: null,
       createdAt: nu,
     });
     // Via de reactieve array muteren, zodat Vue elke token ziet.
@@ -177,7 +187,9 @@ async function verstuur(vraag: string) {
       vraag,
       {
         bronnen: (b) => (antwoord.bronnen = b),
+        dekking: (d) => (antwoord.dekking = d),
         voortgang: (v) => (voortgang.value = v),
+        inventarisatie: (v) => (voorstel.value = v),
         token: (t) => {
           antwoord.inhoud += t;
           if (volg) scrollNaarEinde();
@@ -219,6 +231,15 @@ defineExpose({ actief, bezig, verstuur, stop });
 function geciteerd(b: Bericht) {
   const nummers = new Set([...b.inhoud.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])));
   return b.bronnen.filter((bron) => nummers.has(bron.nummer));
+}
+
+// De aantallen komen uit de database, niet van het taalmodel.
+function dekkingTekst(d: Dekking) {
+  const totaal = d.bekeken.length + d.mislukt.length + d.overgeslagen.length + d.nietVerwerkt.length;
+  const delen = [`Stukken uit ${d.bekeken.length} van ${totaal} documenten bekeken`];
+  if (d.mislukt.length) delen.push(`${d.mislukt.length} mislukt`);
+  if (d.nietVerwerkt.length) delen.push(`${d.nietVerwerkt.length} niet doorzoekbaar`);
+  return delen.join(' · ');
 }
 
 function datum(iso: string) {
@@ -334,7 +355,7 @@ function gesprekInfo(g: Gesprek) {
             size="24"
 :text="
               voortgang && voortgang.gelezen < voortgang.totaal
-                ? `Alle documenten doorlezen: ${voortgang.gelezen} van ${voortgang.totaal}`
+                ? `Documenten doorlezen: ${voortgang.gelezen} van ${voortgang.totaal}`
                 : 'Antwoord wordt gemaakt'
             "
             show-text
@@ -353,12 +374,35 @@ function gesprekInfo(g: Gesprek) {
               </nldd-list-item>
             </nldd-list>
           </nldd-container>
+          <nldd-container v-if="b.dekking && !(bezig && i === berichten.length - 1)" layout="wrap" gap="8" vertical-alignment="center">
+            <nldd-text size="sm" color="secondary">{{ dekkingTekst(b.dekking) }}</nldd-text>
+            <nldd-button size="sm" appearance="neutral-tinted" text="Welke documenten?" @click="dekkingVan = b"></nldd-button>
+          </nldd-container>
         </nldd-container>
       </template>
+      <nldd-banner
+        v-if="voorstel"
+        variant="warning"
+        text="De chat geeft geen volledige lijst"
+        supporting-text="Hij bekijkt alleen de stukken die het best bij je vraag passen. Een inventarisatie leest elk document helemaal en laat zien welke documenten gelezen zijn."
+      >
+        <nldd-button
+          slot="actions"
+          appearance="primary"
+          text="Maak een inventarisatie"
+          @click="emit('inventariseer', voorstel)"
+        ></nldd-button>
+      </nldd-banner>
     </nldd-container>
   </nldd-container>
 
   <Teleport to="body">
+    <DekkingSheet
+      :open="!!dekkingVan"
+      :dekking="dekkingVan?.dekking ?? null"
+      :geciteerd="dekkingVan ? geciteerd(dekkingVan) : []"
+      @close="dekkingVan = null"
+    />
     <BevestigDialog
       :open="!!teVerwijderen"
       :text="`${teVerwijderen?.titel ?? 'Gesprek'} verwijderen?`"

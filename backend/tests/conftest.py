@@ -118,6 +118,12 @@ class FakeChat:
         self.bevindingen = _geen_bevindingen
         self.samenvoegen = _alles_houden
         self.lezen = _elk_document_eerste_stuk
+        self.volledige_lijst = False
+        self.over_bronnen = False
+        self.kolommen = [{"naam": "NAAM", "uitleg": "De naam"}]
+        self.inventarisecties: list[str] = []
+        self.vermeldingen = _geen_bevindingen
+        self.groepen = _geen_bevindingen
         self.model = FunctionModel(self._gestructureerd, stream_function=self._antwoord)
 
     def _gestructureerd(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -131,7 +137,16 @@ class FakeChat:
                 "zoekvraag": self.herschreven or vraag,
                 "reikwijdte": self.reikwijdte,
                 "termen": self.termen,
+                "volledige_lijst": self.volledige_lijst,
+                "over_bronnen": self.over_bronnen,
             }
+        elif "kolommen" in velden:
+            args = {"titel": "Lijst", "zoekopdracht": "Alles", "kolommen": self.kolommen}
+        elif "vermeldingen" in velden:
+            self.inventarisecties.append(prompt)
+            args = {"vermeldingen": self.vermeldingen(prompt)}
+        elif "groepen" in velden:
+            args = {"groepen": self.groepen(prompt)}
         elif "documenten" in velden:
             self.leesgroepen.append(prompt)
             args = {"documenten": self.lezen(prompt)}

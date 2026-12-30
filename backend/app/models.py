@@ -4,6 +4,7 @@ from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    Boolean,
     Computed,
     DateTime,
     Enum,
@@ -222,8 +223,77 @@ class Bericht(Base):
     modus: Mapped[str] = mapped_column(String(20), default="vraag", server_default="vraag")
     inhoud: Mapped[str] = mapped_column(Text)
     bronnen: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    # Welke documenten voor dit antwoord bekeken zijn en welke niet (zie app.rag.dekking).
+    # none_as_null: geen dekking is NULL, niet de JSON-waarde null.
+    dekking: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
 
     gesprek: Mapped[Gesprek] = relationship(back_populates="berichten")
+
+
+class Inventarisatie(Base):
+    """Een volledige lijst uit alle documenten (zie app.rag.inventarisatie). Status is
+    'verwerken' tot alle documenten gelezen (of mislukt) zijn en de lijst is samengevoegd."""
+
+    __tablename__ = "inventarisatie"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    kennisbank_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("kennisbank.id", ondelete="CASCADE"), index=True
+    )
+    owner_sub: Mapped[str] = mapped_column(String(255))
+    owner_naam: Mapped[str | None] = mapped_column(String(255))
+    vraag: Mapped[str] = mapped_column(Text)
+    titel: Mapped[str] = mapped_column(String(200))
+    zoekopdracht: Mapped[str] = mapped_column(Text)
+    kolommen: Mapped[list[dict]] = mapped_column(JSONB)  # naam en uitleg, in volgorde
+    status: Mapped[DocumentStatus] = mapped_column(
+        Enum(DocumentStatus, name="document_status", create_type=False), index=True
+    )
+    foutmelding: Mapped[str | None] = mapped_column(Text)
+    pogingen: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class InventarisatieDocument(Base):
+    """Een document in een inventarisatie: tegelijk de wachtrij en de dekking. De bestandsnaam
+    staat er los bij, zodat de dekking klopt als het document later verwijderd wordt."""
+
+    __tablename__ = "inventarisatie_document"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    inventarisatie_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("inventarisatie.id", ondelete="CASCADE"), index=True
+    )
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("document.id", ondelete="SET NULL"), index=True
+    )
+    bestandsnaam: Mapped[str] = mapped_column(String(500))
+    status: Mapped[DocumentStatus] = mapped_column(
+        Enum(DocumentStatus, name="document_status", create_type=False), index=True
+    )
+    foutmelding: Mapped[str | None] = mapped_column(Text)
+    pogingen: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    secties_klaar: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    secties_totaal: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # De vermeldingen per gelezen sectie, om na een fout of herstart verder te gaan.
+    tussenstand: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class Vermelding(Base):
+    """Eén vermelding in één document. Vermeldingen met dezelfde groep zijn samen een rij."""
+
+    __tablename__ = "vermelding"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    inventarisatie_document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("inventarisatie_document.id", ondelete="CASCADE"), index=True
+    )
+    volgnummer: Mapped[int] = mapped_column(Integer)
+    waarden: Mapped[list[str]] = mapped_column(ARRAY(Text))  # in de volgorde van de kolommen
+    citaat: Mapped[str] = mapped_column(Text)
+    citaat_gevonden: Mapped[bool] = mapped_column(Boolean)
+    pagina: Mapped[int | None] = mapped_column(Integer)
+    groep: Mapped[int | None] = mapped_column(Integer)

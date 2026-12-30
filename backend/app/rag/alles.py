@@ -193,8 +193,10 @@ class Lezer:
     hoeveel documenten er gelezen zijn; daarna staan de bevindingen in `bevindingen`, per
     document in de volgorde van de documenten.
 
-    Mislukt een groepje (bijvoorbeeld een rate limit, ook na de pogingen van de SDK), dan telt
-    dat als niet gelezen en gaat de rest door. Mislukt alles, dan gaat de laatste fout door."""
+    Mislukt een groepje, dan gaat de rest door en worden de documenten daaruit aan het eind nog
+    een keer gelezen, elk apart: zo houdt één lastig document de andere niet tegen. Wat dan nog
+    mislukt, staat in `mislukt` en telt niet als gelezen. Mislukt meteen alles, dan ligt het niet
+    aan de documenten en gaat de laatste fout door."""
 
     def __init__(
         self,
@@ -209,9 +211,13 @@ class Lezer:
         self.documenten = documenten
         self.groepen = groepen(documenten, max_tokens)
         self.gelijktijdig = gelijktijdig
-        self.niet_gelezen = 0
+        self.mislukt: set[uuid.UUID] = set()
         self._gevonden: dict[uuid.UUID, list[Bevinding]] = {}
         self._fout: Exception | None = None
+
+    @property
+    def niet_gelezen(self) -> int:
+        return len(self.mislukt)
 
     @property
     def bevindingen(self) -> list[Bevinding]:
@@ -221,28 +227,43 @@ class Lezer:
     def relevante_documenten(self) -> int:
         return len(self._gevonden)
 
-    async def _lees(self, groep: list[TeLezen], slot: asyncio.Semaphore) -> int:
+    async def _lees(self, groep: list[TeLezen], slot: asyncio.Semaphore) -> tuple[int, bool]:
+        """Leest een groepje; geeft hoeveel documenten het had en of het gelukt is."""
+        ids = {d.document_id for d in groep}
         try:
             async with slot:
                 resultaat = await lees_agent.run(_groepstekst(self.vraag, groep), model=self.model)
             self._gevonden.update(_bevindingen(groep, resultaat.output))
+            self.mislukt -= ids
+            return len(groep), True
         except Exception as e:
             log.warning("Lezen van %d documenten mislukt: %s", len(groep), e)
-            self.niet_gelezen += len(groep)
+            self.mislukt |= ids
             self._fout = e
-        return len(groep)
+            return len(groep), False
 
     async def lees(self) -> AsyncIterator[int]:
-        slot = asyncio.Semaphore(self.gelijktijdig)
-        taken = [asyncio.create_task(self._lees(g, slot)) for g in self.groepen]
         gelezen = 0
+        async for aantal, gelukt in self._ronde(self.groepen):
+            if gelukt:  # wat mislukte, komt in de tweede ronde nog een keer
+                gelezen += aantal
+                yield gelezen
+        if not self.mislukt:
+            return
+        if len(self.mislukt) == len(self.documenten) and self._fout:
+            raise self._fout
+        opnieuw = [[d] for d in self.documenten if d.document_id in self.mislukt]
+        async for aantal, _ in self._ronde(opnieuw):
+            gelezen += aantal
+            yield gelezen
+
+    async def _ronde(self, groepen: list[list[TeLezen]]) -> AsyncIterator[tuple[int, bool]]:
+        slot = asyncio.Semaphore(self.gelijktijdig)
+        taken = [asyncio.create_task(self._lees(g, slot)) for g in groepen]
         try:
             for klaar in asyncio.as_completed(taken):
-                gelezen += await klaar
-                yield gelezen
+                yield await klaar
         finally:
             # Breekt de gebruiker af, dan hoeven de andere groepjes niet meer.
             for t in taken:
                 t.cancel()
-        if self.documenten and self.niet_gelezen == len(self.documenten) and self._fout:
-            raise self._fout

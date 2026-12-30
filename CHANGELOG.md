@@ -9,6 +9,18 @@ project volgt [Semantic Versioning](https://semver.org/lang/nl/).
 
 ### Toegevoegd
 
+- Inventarisaties: een volledige lijst uit alle documenten, zoals alle genoemde rapportages
+  (tab "Inventarisaties", `/kennisbanken/{id}/inventarisaties`). Een worker leest elk document
+  helemaal, sectie voor sectie, zonder maximum per document. De code controleert of elk citaat
+  letterlijk in het document staat en markeert de rest. Dubbele vermeldingen worden één rij, met
+  alle bronnen erbij. De dekking (gelezen, mislukt) komt uit de database; mislukte documenten
+  zijn opnieuw te lezen. Downloaden als CSV. Vraagt iemand in de chat om een volledige lijst, dan
+  geeft de chat een snel antwoord uit de beste bronnen en stelt een inventarisatie voor (event
+  `inventarisatie`). In te stellen met `INVENTARISATIE_SECTIE_TOKENS`. Migratie `0007`.
+- Dekking per antwoord: onder elk antwoord in de chat staat uit hoeveel documenten stukken
+  bekeken zijn, met een lijst van wat bekeken, mislukt en niet bekeken is. Vraagt iemand welke
+  documenten het vorige antwoord gebruikte, dan komt het antwoord uit die bewaarde gegevens en
+  niet van het taalmodel; dat noemde de bronnen van de nieuwe vraag. Migratie `0008`.
 - Volgorde van de kennisbanken in de zijbalk wijzigen door te slepen (knop "Volgorde
   wijzigen"; met het toetsenbord via de sleepgreep en de pijltjestoetsen). De volgorde is per
   gebruiker, ook voor gedeelde kennisbanken, en wordt bewaard via `PUT /kennisbanken/volgorde`.
@@ -20,8 +32,8 @@ project volgt [Semantic Versioning](https://semver.org/lang/nl/).
   eigenaar. Een gesprek verwijdert wie het begon of de eigenaar. Migratie `0005`.
 - Vragen over alle documenten (map-reduce). Een eerste stap met het taalmodel bepaalt per vraag
   de zoekvraag, of alle documenten gelezen moeten worden ("in hoeveel documenten…", een
-  overzicht over alles) en welke termen te tellen. Zo ja, dan worden alle documenten met een
-  gezochte term gelezen, aangevuld met de best passende tot `ALLES_MAX_DOCUMENTEN` (150), per
+  overzicht over alles) en welke termen te tellen. Zo ja, dan worden documenten met een
+  gezochte term gelezen, aangevuld met de best passende tot `ALLES_MAX_DOCUMENTEN` (40), per
   groepje van `ALLES_TOKENS_PER_AANROEP` tokens, `ALLES_GELIJKTIJDIG` tegelijk. Het antwoord komt
   uit wat elk document over de vraag zegt. De chat toont de voortgang (event `voortgang`).
 - Exacte telling van termen: in welke documenten een term voorkomt, en in hoeveel fragmenten,
@@ -77,6 +89,8 @@ project volgt [Semantic Versioning](https://semver.org/lang/nl/).
 
 ### Opgelost
 
+- Vragen over alle documenten: mislukte documenten telden mee als gelezen. Een mislukt groepje
+  wordt nu nog een keer gelezen, elk document apart; wat dan nog mislukt, telt niet mee.
 - Word-bestanden met verborgen XML-commentaar of een verwerkingsinstructie worden weer ingelezen.
   docling liep daarop vast ("Pipeline SimplePipeline failed") of sloeg zonder melding de tekst in
   een tabelcel over; docling gaat van 2.144.0 naar 2.159.2. Lukt inlezen niet, dan noemt de

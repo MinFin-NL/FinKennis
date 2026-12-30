@@ -69,8 +69,18 @@ export interface Inzicht {
   bronnen: { chunkId: string; pagina: number | null; kopjes: string[]; fragment: string }[];
 }
 
-/** chat: de ene manier van vragen. vraag en inzichten komen alleen voor in oudere gesprekken. */
-export type Modus = 'chat' | 'vraag' | 'inzichten';
+/** chat: de ene manier van vragen. dekking: antwoord over de bronnen van een eerder antwoord. vraag en inzichten komen alleen voor in oudere gesprekken. */
+export type Modus = 'chat' | 'dekking' | 'vraag' | 'inzichten';
+
+/** Welke documenten voor een antwoord bekeken zijn; elk document staat in precies één lijst. */
+export interface Dekking {
+  /** Het was een vraag over alle documenten. */
+  alleDocumenten: boolean;
+  bekeken: string[];
+  mislukt: string[];
+  overgeslagen: string[];
+  nietVerwerkt: string[];
+}
 
 export interface Bericht {
   id: string;
@@ -80,6 +90,8 @@ export interface Bericht {
   modus: Modus;
   inhoud: string;
   bronnen: Bron[];
+  /** null bij vragen en bij antwoorden van voor de dekking bewaard werd. */
+  dekking: Dekking | null;
   createdAt: string;
 }
 
@@ -95,6 +107,51 @@ export interface Gesprek {
 
 export interface GesprekDetail extends Gesprek {
   berichten: Bericht[];
+}
+
+/** Een volledige lijst uit alle documenten; op de achtergrond gemaakt. */
+export interface Inventarisatie {
+  id: string;
+  titel: string;
+  vraag: string;
+  zoekopdracht: string;
+  kolommen: { naam: string; uitleg: string }[];
+  /** verwerken: loopt nog; gereed: de lijst staat er. */
+  status: DocumentStatus;
+  foutmelding: string | null;
+  createdAt: string;
+  ownerNaam: string | null;
+  eigen: boolean;
+  documentenTotaal: number;
+  documentenGelezen: number;
+  documentenMislukt: number;
+}
+
+export interface Vermelding {
+  bestandsnaam: string;
+  pagina: number | null;
+  waarden: string[];
+  citaat: string;
+  /** Het citaat staat letterlijk in het document. */
+  citaatGevonden: boolean;
+}
+
+export interface InventarisatieRij {
+  waarden: string[];
+  vermeldingen: Vermelding[];
+}
+
+export interface InventarisatieDetail extends Inventarisatie {
+  documenten: {
+    id: string;
+    bestandsnaam: string;
+    status: DocumentStatus;
+    foutmelding: string | null;
+    sectiesKlaar: number;
+    sectiesTotaal: number;
+    aantalVermeldingen: number;
+  }[];
+  rijen: InventarisatieRij[];
 }
 
 export interface Mij {
@@ -199,6 +256,20 @@ export const api = {
   gesprek: (id: string) => request<GesprekDetail>(`/gesprekken/${id}`),
   verwijderGesprek: (id: string) => request<void>(`/gesprekken/${id}`, { method: 'DELETE' }),
 
+  inventarisaties: (kbId: string) =>
+    request<Inventarisatie[]>(`/kennisbanken/${kbId}/inventarisaties`),
+  maakInventarisatie: (kbId: string, vraag: string) =>
+    request<Inventarisatie>(`/kennisbanken/${kbId}/inventarisaties`, {
+      method: 'POST',
+      body: JSON.stringify({ vraag }),
+    }),
+  inventarisatie: (kbId: string, id: string) =>
+    request<InventarisatieDetail>(`/kennisbanken/${kbId}/inventarisaties/${id}`),
+  leesMislukteOpnieuw: (kbId: string, id: string) =>
+    request<Inventarisatie>(`/kennisbanken/${kbId}/inventarisaties/${id}/opnieuw`, { method: 'POST' }),
+  verwijderInventarisatie: (kbId: string, id: string) =>
+    request<void>(`/kennisbanken/${kbId}/inventarisaties/${id}`, { method: 'DELETE' }),
+
   mij: () => request<Mij>('/mij'),
   gebruikers: () => request<Gebruiker[]>('/gebruikers'),
   maakGebruiker: (voornaam: string, achternaam: string, email: string, beheerder: boolean) =>
@@ -220,9 +291,12 @@ export interface Voortgang {
 
 export interface StreamHandlers {
   bronnen: (bronnen: Bron[]) => void;
+  dekking: (dekking: Dekking) => void;
   token: (tekst: string) => void;
   /** Bij een vraag over alle documenten: hoeveel documenten er al gelezen zijn. */
   voortgang?: (voortgang: Voortgang) => void;
+  /** De vraag wil een volledige lijst; dat kan beter als inventarisatie, met deze tekst. */
+  inventarisatie?: (vraag: string) => void;
 }
 
 /** Stelt een vraag en leest het antwoord als server-sent events uit de POST-response. */
@@ -262,8 +336,10 @@ export async function stelVraag(
       }
       const payload = JSON.parse(data);
       if (event === 'bronnen') on.bronnen(payload);
+      else if (event === 'dekking') on.dekking(payload);
       else if (event === 'token') on.token(payload);
       else if (event === 'voortgang') on.voortgang?.(payload);
+      else if (event === 'inventarisatie') on.inventarisatie?.(payload.vraag);
       else if (event === 'fout') throw new ApiError(502, payload.detail);
     }
   }

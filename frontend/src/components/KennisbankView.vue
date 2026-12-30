@@ -6,13 +6,17 @@ import ChatInvoer from './ChatInvoer.vue';
 import ChatTab from './ChatTab.vue';
 import DelenSheet from './DelenSheet.vue';
 import DocumentenTab from './DocumentenTab.vue';
+import InventarisatiesTab from './InventarisatiesTab.vue';
 import KennisbankSheet from './KennisbankSheet.vue';
 
 // mijnNaam: hoe mijn eigen vragen in een gedeeld gesprek heten, tot het gesprek opnieuw laadt.
 const props = defineProps<{ kennisbank: Kennisbank; mijnNaam: string | null }>();
 const emit = defineEmits<{ bijgewerkt: [kb: Kennisbank]; verwijderd: [id: string]; terug: [] }>();
 
-const tab = ref<'chat' | 'documenten'>(props.kennisbank.aantalDocumenten ? 'chat' : 'documenten');
+type Tab = 'chat' | 'inventarisaties' | 'documenten';
+const tab = ref<Tab>(props.kennisbank.aantalDocumenten ? 'chat' : 'documenten');
+// De vraag uit de chat, als iemand daar een inventarisatie van wil maken.
+const teInventariseren = ref('');
 const sheetOpen = ref(false);
 const delenOpen = ref(false);
 const verwijderOpen = ref(false);
@@ -54,7 +58,13 @@ watch(tab, laadInzichten);
 
 function kiesTab(e: Event) {
   const item = (e as CustomEvent).detail?.item as HTMLElement | undefined;
-  tab.value = item?.dataset.tab === 'documenten' ? 'documenten' : 'chat';
+  teInventariseren.value = '';
+  tab.value = (item?.dataset.tab as Tab | undefined) ?? 'chat';
+}
+
+function inventariseer(vraag: string) {
+  teInventariseren.value = vraag;
+  tab.value = 'inventarisaties';
 }
 
 async function verwijder() {
@@ -132,6 +142,12 @@ function documentenGewijzigd(aantal: number) {
         <nldd-tab-bar accessible-label="Onderdelen" @select="kiesTab">
           <nldd-tab-bar-item data-tab="chat" icon="message-rectangle-text" text="Chat" :current="tab === 'chat'"></nldd-tab-bar-item>
           <nldd-tab-bar-item
+            data-tab="inventarisaties"
+            icon="checklist"
+            text="Inventarisaties"
+            :current="tab === 'inventarisaties'"
+          ></nldd-tab-bar-item>
+          <nldd-tab-bar-item
             data-tab="documenten"
             icon="documents"
             text="Documenten"
@@ -147,6 +163,12 @@ function documentenGewijzigd(aantal: number) {
         :inzichten="inzichten"
         :mijn-naam="mijnNaam"
         @naar-documenten="tab = 'documenten'"
+        @inventariseer="inventariseer"
+      />
+      <InventarisatiesTab
+        v-else-if="tab === 'inventarisaties'"
+        :kennisbank="kennisbank"
+        :begin-vraag="teInventariseren"
       />
       <DocumentenTab v-else :kennisbank="kennisbank" @gewijzigd="documentenGewijzigd" />
     </nldd-simple-section>

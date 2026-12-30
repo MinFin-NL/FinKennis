@@ -84,6 +84,9 @@ class BerichtOut(Schema):
     modus: str
     inhoud: str
     bronnen: list[dict]
+    dekking: dict | None = Field(
+        default=None, description="Welke documenten voor dit antwoord bekeken zijn en welke niet"
+    )
     created_at: datetime
 
 
@@ -162,3 +165,56 @@ class InzichtenStatus(Schema):
     documenten_mislukt: int
     secties_klaar: int
     secties_totaal: int
+
+
+class InventarisatieIn(Schema):
+    vraag: str = Field(min_length=1, max_length=4000)
+
+
+class KolomOut(Schema):
+    naam: str
+    uitleg: str
+
+
+class InventarisatieOut(Schema):
+    id: uuid.UUID
+    titel: str
+    vraag: str
+    zoekopdracht: str = Field(description="Wat er volgens het taalmodel gezocht wordt")
+    kolommen: list[KolomOut]
+    status: DocumentStatus
+    foutmelding: str | None
+    created_at: datetime
+    owner_naam: str | None = Field(default=None, description="Wie hem startte")
+    eigen: bool = Field(default=True, description="De gebruiker startte hem")
+    documenten_totaal: int = 0
+    documenten_gelezen: int = Field(default=0, description="Helemaal gelezen")
+    documenten_mislukt: int = 0
+
+
+class InventarisatieDocumentOut(Schema):
+    id: uuid.UUID
+    bestandsnaam: str
+    status: DocumentStatus
+    foutmelding: str | None
+    secties_klaar: int
+    secties_totaal: int
+    aantal_vermeldingen: int = 0
+
+
+class VermeldingOut(Schema):
+    bestandsnaam: str
+    pagina: int | None
+    waarden: list[str]
+    citaat: str
+    citaat_gevonden: bool = Field(description="Het citaat staat letterlijk in het document")
+
+
+class InventarisatieRij(Schema):
+    waarden: list[str] = Field(description="In de volgorde van de kolommen")
+    vermeldingen: list[VermeldingOut]
+
+
+class InventarisatieDetail(InventarisatieOut):
+    documenten: list[InventarisatieDocumentOut]
+    rijen: list[InventarisatieRij] = Field(description="Leeg zolang hij niet gereed is")

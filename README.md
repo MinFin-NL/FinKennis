@@ -47,14 +47,22 @@ invulhulp; zie [Uitrollen naar Azure](#uitrollen-naar-azure).
   elk met bronnen uit de documenten zelf. Daarvoor krijgt hij ook per document de tekst die het
   best bij de vraag past, zodat hij niet beperkt is tot wat vooraf als inzicht is bewaard. Per document bekijk je de inzichten via het lampje
   bij Documenten.
-- **Vragen over alle documenten.** Vraag je in hoeveel of in welke documenten iets voorkomt, of
-  om een overzicht over alles, dan leest de assistent eerst elk document dat ertoe kan doen
-  (map-reduce): alle documenten waar de gezochte term in staat, aangevuld met de best passende,
-  tot 150. Per groepje documenten haalt het taalmodel eruit wat elk document over de vraag
+- **Brede vragen.** Vraag je in hoeveel of in welke documenten iets voorkomt, of om een
+  overzicht over alles, dan leest de assistent eerst stukken uit meer documenten (map-reduce):
+  documenten waar de gezochte term in staat gaan voor, aangevuld met de best passende, samen
+  hooguit 40 (`ALLES_MAX_DOCUMENTEN`). Wil je alles, gebruik dan een inventarisatie. Per
+  groepje documenten haalt het taalmodel eruit wat elk document over de vraag
   zegt; het antwoord komt uit die bevindingen, met bronnen per document. Een telling ("in
   hoeveel documenten?") komt niet van het taalmodel maar uit de database: een exacte zoekopdracht
   in de tekst van alle documenten. In de chat zie je hoeveel documenten al gelezen zijn. Dit
   kost ongeveer 1000 tokens per gelezen document.
+- **Inventarisaties: een volledige lijst.** De chat ziet per document alleen de best passende
+  stukken en is dus niet geschikt voor "geef alle rapportages". Een inventarisatie leest op de
+  achtergrond elk document helemaal en maakt een tabel met de kolommen die je noemt. Je ziet
+  hoeveel documenten gelezen zijn en welke niet, uit welke documenten een rij komt, en of het
+  citaat letterlijk in het document staat. De lijst is te downloaden als CSV. Dit kost minstens
+  zoveel tokens als alle documenten samen lang zijn. Het taalmodel kan nog steeds iets missen of
+  verkeerd samenvoegen.
 - **Doorpraten en meedenken.** Bij een vervolgvraag gaan de bronnen van het vorige antwoord
   mee. Vraag je waarom iets zo is of wat het betekent, dan denkt de assistent ook mee met eigen
   redenering en algemene kennis. Dat staat altijd apart, in een kader "Meedenken · niet uit de
