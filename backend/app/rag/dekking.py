@@ -97,4 +97,8 @@ def dekking_antwoord(vraag: str, inhoud: str, bronnen: list[dict], dekking: dict
             "De volledige lijst, ook van wat ik niet heb bekeken, staat onder dat antwoord bij "
             "‘Welke documenten?’."
         )
+    delen.append(
+        "Wil je dat elk document helemaal gelezen wordt? Maak dan een inventarisatie, op het "
+        "tabblad Inventarisaties."
+    )
     return "\n\n".join(delen)

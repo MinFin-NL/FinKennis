@@ -97,6 +97,7 @@ async def test_vraag_over_de_bronnen_gaat_over_het_vorige_antwoord(
     assert "“Geef alle rapporten”" in tekst
     assert "4 van de 6 documenten in de kennisbank bekeken" in tekst
     assert "Niet bekeken: 2 documenten" in tekst
+    assert "Maak dan een inventarisatie" in tekst
     # Het antwoord verwijst alleen naar [1].
     assert "verwijs ik naar 1 document." in tekst
     assert f"- {eerste['bronnen'][0]['bestandsnaam']}" in tekst

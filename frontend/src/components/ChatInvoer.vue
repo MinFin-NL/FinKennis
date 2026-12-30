@@ -52,7 +52,7 @@ function toets(e: KeyboardEvent) {
       <nldd-button v-if="bezig" appearance="secondary" text="Stop" @click="emit('stop')"></nldd-button>
       <nldd-button v-else appearance="primary" start-icon="paper-plane" text="Verstuur" @click="verstuur()"></nldd-button>
     </div>
-    <nldd-text size="sm" color="secondary">Gemaakt door AI, kan fouten bevatten. Controleer de bronnen.</nldd-text>
+    <nldd-text size="sm" color="secondary">De chat bekijkt niet alle documenten; daarvoor is een inventarisatie. Gemaakt door AI, kan fouten bevatten. Controleer de bronnen.</nldd-text>
   </nldd-container>
 </template>
 

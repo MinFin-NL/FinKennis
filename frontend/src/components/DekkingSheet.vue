@@ -36,7 +36,7 @@ const groepen = computed(() => {
         <nldd-container gap="24">
           <nldd-text color="secondary">
             Van een bekeken document zag de assistent alleen de stukken die het best bij de vraag
-            passen, niet de hele tekst.
+            passen, niet de hele tekst. Een inventarisatie leest wel elk document helemaal.
           </nldd-text>
           <nldd-container v-for="g in groepen" :key="g.titel" gap="8">
             <nldd-title size="5" heading-level="2" :text="`${g.titel} (${g.namen.length})`"></nldd-title>

@@ -292,8 +292,24 @@ function gesprekInfo(g: Gesprek) {
         <nldd-inline-dialog
           icon="sparkles"
           text="Stel een vraag over de documenten"
-          supporting-text="Vraag naar feiten, of naar wat opvalt over de documenten heen, zoals risico's en tegenstrijdigheden. Elk antwoord noemt de bronnen."
+          supporting-text="Vraag naar feiten, of naar wat opvalt, zoals risico's en tegenstrijdigheden. Elk antwoord noemt de bronnen."
         ></nldd-inline-dialog>
+        <nldd-container max-width="760px">
+          <nldd-banner
+            variant="accent"
+            size="sm"
+            text="De chat bekijkt niet alle documenten"
+            supporting-text="Je krijgt snel antwoord uit de stukken die het best bij je vraag passen. Wil je zeker weten dat elk document helemaal gelezen wordt, bijvoorbeeld voor een volledige lijst? Maak dan een inventarisatie."
+          >
+            <nldd-button
+              slot="actions"
+              size="sm"
+              appearance="secondary"
+              text="Naar inventarisaties"
+              @click="emit('inventariseer', '')"
+            ></nldd-button>
+          </nldd-banner>
+        </nldd-container>
         <nldd-container gap="16" max-width="760px">
           <nldd-container layout="wrap" gap="8" horizontal-alignment="center">
             <nldd-button
@@ -377,6 +393,14 @@ function gesprekInfo(g: Gesprek) {
           <nldd-container v-if="b.dekking && !(bezig && i === berichten.length - 1)" layout="wrap" gap="8" vertical-alignment="center">
             <nldd-text size="sm" color="secondary">{{ dekkingTekst(b.dekking) }}</nldd-text>
             <nldd-button size="sm" appearance="neutral-tinted" text="Welke documenten?" @click="dekkingVan = b"></nldd-button>
+            <!-- Bij een brede vraag verwacht je alles; dan de weg naar een inventarisatie erbij. -->
+            <nldd-button
+              v-if="b.dekking.alleDocumenten && b.dekking.overgeslagen.length"
+              size="sm"
+              appearance="neutral-tinted"
+              text="Alle documenten lezen? Maak een inventarisatie"
+              @click="emit('inventariseer', berichten[i - 1]?.inhoud ?? '')"
+            ></nldd-button>
           </nldd-container>
         </nldd-container>
       </template>

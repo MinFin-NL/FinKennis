@@ -21,6 +21,8 @@ project volgt [Semantic Versioning](https://semver.org/lang/nl/).
   bekeken zijn, met een lijst van wat bekeken, mislukt en niet bekeken is. Vraagt iemand welke
   documenten het vorige antwoord gebruikte, dan komt het antwoord uit die bewaarde gegevens en
   niet van het taalmodel; dat noemde de bronnen van de nieuwe vraag. Migratie `0008`.
+- De chat zegt bij een nieuw gesprek, onder het invoerveld en onder brede antwoorden dat hij niet
+  alle documenten bekijkt, en verwijst naar de inventarisatie.
 - Volgorde van de kennisbanken in de zijbalk wijzigen door te slepen (knop "Volgorde
   wijzigen"; met het toetsenbord via de sleepgreep en de pijltjestoetsen). De volgorde is per
   gebruiker, ook voor gedeelde kennisbanken, en wordt bewaard via `PUT /kennisbanken/volgorde`.
