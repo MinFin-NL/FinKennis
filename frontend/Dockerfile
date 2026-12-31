@@ -24,6 +24,12 @@ RUN npm run build
 # Stap 2: serveren met nginx
 FROM nginx:alpine AS serve
 
+# Beveiliging: trek de nieuwste alpine-errata binnen tijdens de build
+# (Defender for Cloud findings op de nginx-base: nginx 1.31.9,
+# busybox 1.37.0-r35, zlib 1.4). Blijven er findings over, dan heeft
+# alpine de fix nog niet gepubliceerd — de volgende scan laat dat zien.
+RUN apk upgrade --no-cache
+
 # De entrypoint van nginx:alpine draait envsubst over templates/ (BACKEND_URL).
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
