@@ -64,9 +64,11 @@ invulhulp; zie [Uitrollen naar Azure](#uitrollen-naar-azure).
   zoveel tokens als alle documenten samen lang zijn. Het taalmodel kan nog steeds iets missen of
   verkeerd samenvoegen.
 - **Praten over een inventarisatie.** Is een lijst lang, stel er dan een vraag over: een
-  samenvatting, of alleen wat over een onderwerp of organisatie gaat. Het antwoord komt uit de
-  rijen van de lijst, met de rijnummers als bron. Bij een lange lijst bekijkt het taalmodel eerst
-  alle rijen in delen; dat kost per vraag ongeveer zoveel tokens als de lijst lang is.
+  samenvatting, of alleen wat over een onderwerp of organisatie gaat. Het gesprek opent in een
+  paneel over de lijst, die erachter zichtbaar blijft. Het antwoord komt uit de rijen van de
+  lijst, met de rijnummers als bron; een klik op een nummer toont die rij in de tabel. Bij een
+  lange lijst bekijkt het taalmodel eerst alle rijen in delen; dat kost per vraag ongeveer
+  zoveel tokens als de lijst lang is.
 - **Doorpraten en meedenken.** Bij een vervolgvraag gaan de bronnen van het vorige antwoord
   mee. Vraag je waarom iets zo is of wat het betekent, dan denkt de assistent ook mee met eigen
   redenering en algemene kennis. Dat staat altijd apart, in een kader "Meedenken · niet uit de

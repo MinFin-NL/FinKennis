@@ -11,8 +11,11 @@ const inv = ref<InventarisatieDetail | null>(null);
 const fout = ref<string | null>(null);
 const bezig = ref(false);
 const gekozen = ref<InventarisatieRij | null>(null);
-// De chat over de lijst staat in plaats van de tabel; die kan honderden rijen lang zijn.
+// De chat over de lijst staat in een sheet over de tabel; de tabel blijft erachter staan.
 const chatOpen = ref(false);
+// De rij die een klik op een rijnummer in de chat heeft aangewezen; blijft gemarkeerd tot de
+// volgende klik, zodat je hem ook terugvindt nadat je de sheet hebt gesloten.
+const gemarkeerd = ref<number | null>(null);
 let timer: number | undefined;
 let weg = false;
 
@@ -28,13 +31,19 @@ async function laad() {
   if (!weg && inv.value?.status === 'verwerken') timer = window.setTimeout(laad, 5000);
 }
 
-// Is de lijst na het antwoord opnieuw samengevoegd, dan kan het nummer een andere rij zijn.
+// Een klik op een rijnummer in de chat: scroll naar de rij en markeer hem, in plaats van een
+// sheet met bronnen te openen. Is de lijst intussen opnieuw samengevoegd, dan kan een nummer
+// een andere rij zijn; daarom ook op naam zoeken.
 function toonRij(bron: RijBron) {
   const rijen = inv.value?.rijen ?? [];
   const opNummer = rijen[bron.nummer - 1];
-  const rij = opNummer?.waarden[0] === bron.naam ? opNummer : rijen.find((r) => r.waarden[0] === bron.naam);
-  if (rij) gekozen.value = rij;
-  else fout.value = `“${bron.naam}” staat niet meer in de lijst.`;
+  const index = opNummer?.waarden[0] === bron.naam ? bron.nummer - 1 : rijen.findIndex((r) => r.waarden[0] === bron.naam);
+  if (index < 0) {
+    fout.value = `“${bron.naam}” staat niet meer in de lijst.`;
+    return;
+  }
+  gemarkeerd.value = index + 1;
+  document.getElementById(`rij-${index + 1}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
 async function opnieuw() {
@@ -117,9 +126,9 @@ onUnmounted(() => {
       <template v-if="inv?.status === 'gereed' && inv.rijen.length">
         <nldd-button
           appearance="primary"
-          :start-icon="chatOpen ? 'checklist' : 'message-rectangle-text'"
-          :text="chatOpen ? 'Terug naar de lijst' : 'Stel een vraag over deze lijst'"
-          @click="chatOpen = !chatOpen"
+          start-icon="message-rectangle-text"
+          text="Stel een vraag over deze lijst"
+          @click="chatOpen = true"
         ></nldd-button>
         <nldd-button appearance="secondary" start-icon="download" text="Download lijst (CSV)" @click="downloadLijst"></nldd-button>
         <nldd-button appearance="secondary" start-icon="download" text="Download alle vermeldingen (CSV)" @click="downloadVermeldingen"></nldd-button>
@@ -159,17 +168,18 @@ onUnmounted(() => {
         supporting-text="Het citaat staat niet letterlijk in het document. Controleer deze rijen zelf; ze zijn gemarkeerd in de lijst."
       ></nldd-banner>
 
-      <!-- v-show: heen en weer gaan naar de lijst breekt het gesprek niet af. -->
+      <!-- De sheet staat los van de tabel: heen en weer gaan breekt het gesprek niet af. -->
       <InventarisatieChat
         v-if="inv.status === 'gereed' && inv.rijen.length"
-        v-show="chatOpen"
         :kennisbank="kennisbank"
         :inventarisatie="inv"
         :mijn-naam="mijnNaam"
+        :open="chatOpen"
+        @close="chatOpen = false"
         @rij="toonRij"
       />
       <nldd-table
-        v-if="inv.status === 'gereed' && !(chatOpen && inv.rijen.length)"
+        v-if="inv.status === 'gereed'"
         :accessible-label="inv.titel"
         :columns="kolombreedtes"
       >
@@ -180,7 +190,7 @@ onUnmounted(() => {
           <nldd-text-cell text="Bronnen"></nldd-text-cell>
           <nldd-text-cell v-for="k in inv.kolommen.slice(1)" :key="k.naam" :text="k.naam"></nldd-text-cell>
         </nldd-table-row>
-        <nldd-table-row v-for="(r, n) in inv.rijen" :key="n">
+        <nldd-table-row v-for="(r, n) in inv.rijen" :key="n" :id="`rij-${n + 1}`" :selected="gemarkeerd === n + 1">
           <nldd-text-cell vertical-alignment="top">{{ n + 1 }}</nldd-text-cell>
           <!-- Via het slot, niet via text: anders leest de cel **…** uit een document als opmaak. -->
           <nldd-text-cell vertical-alignment="top">{{ r.waarden[0] }}</nldd-text-cell>
@@ -211,7 +221,7 @@ onUnmounted(() => {
         ></nldd-inline-dialog>
       </nldd-table>
 
-      <nldd-container v-if="mislukt.length && !(chatOpen && inv.status === 'gereed')" gap="8">
+      <nldd-container v-if="mislukt.length" gap="8">
         <nldd-title size="5" heading-level="3" text="Niet gelezen documenten"></nldd-title>
         <nldd-list appearance="box-base" accessible-label="Niet gelezen documenten">
           <nldd-list-item v-for="d in mislukt" :key="d.id">
